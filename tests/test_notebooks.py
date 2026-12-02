@@ -8,6 +8,10 @@ NOTEBOOKS = [
     "03_gold_star_schema.ipynb",
     "04_ml_fair_value_models.ipynb",
     "05_sempy_labs_governance.ipynb",
+    "06_extended_data.ipynb",
+    "07_advanced_ml.ipynb",
+    "08_data_quality.ipynb",
+    "09_semantic_model_expansion.ipynb",
 ]
 
 
@@ -112,9 +116,36 @@ def test_spark_notebooks_use_nulltype_safe_pandas_reader():
         "02_silver_transform.ipynb",
         "03_gold_star_schema.ipynb",
         "04_ml_fair_value_models.ipynb",
+        "06_extended_data.ipynb",
+        "07_advanced_ml.ipynb",
+        "08_data_quality.ipynb",
     ):
         code = _notebook_code(name)
         assert "read_spark_table_as_pandas" in code, name
         assert ".toPandas()" not in code, name
         assert "spark.table(" not in code, name
         assert "((not _pkg.exists()) or _stale)" in code, name
+
+
+def test_every_notebook_prints_sprint_metrics_json():
+    for index, name in enumerate(NOTEBOOKS, start=1):
+        code = _notebook_code(name)
+        token = f"SPRINT_METRICS_{index:02d}"
+        assert token in code, f"{name} missing {token}"
+        assert "gold_sprint_metrics" in code, name
+
+
+def test_extended_and_ml_notebooks_cover_sprint_scope():
+    code06 = _notebook_code("06_extended_data.ipynb")
+    assert "ANALYTICAL_COMPETITION_IDS" in code06
+    assert "fact_transfers_roi" in code06
+    assert "dim_age_curve" in code06
+    code07 = _notebook_code("07_advanced_ml.ipynb")
+    assert "%pip install -q xgboost catboost shap" in code07
+    assert "fact_player_similarity" in code07
+    assert "gold_model_diagnostics" in code07
+    code09 = _notebook_code("09_semantic_model_expansion.ipynb")
+    assert "update_report_from_reportjson" in code09
+    assert "Metric Switcher" in code09
+    assert "build_showcase_report" in code09
+    assert "LIVE_FABRIC" in code09

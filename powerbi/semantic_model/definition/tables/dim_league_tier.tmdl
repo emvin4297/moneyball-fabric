@@ -1,0 +1,55 @@
+table dim_league_tier
+	lineageTag: e1000000-0000-4000-8000-000000000001
+
+	column competition_id
+		dataType: string
+		isKey
+		summarizeBy: none
+		sourceColumn: competition_id
+		lineageTag: e1000000-0000-4000-8000-000000000101
+
+	column league_name
+		dataType: string
+		sourceColumn: league_name
+		lineageTag: e1000000-0000-4000-8000-000000000102
+
+	column country_name
+		dataType: string
+		sourceColumn: country_name
+		lineageTag: e1000000-0000-4000-8000-000000000103
+
+	column tier
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: tier
+		lineageTag: e1000000-0000-4000-8000-000000000104
+
+	column tier_label
+		dataType: string
+		sourceColumn: tier_label
+		lineageTag: e1000000-0000-4000-8000-000000000105
+
+	column tier_group
+		dataType: string
+		sourceColumn: tier_group
+		lineageTag: e1000000-0000-4000-8000-000000000106
+
+	column is_top5
+		dataType: boolean
+		sourceColumn: is_top5
+		lineageTag: e1000000-0000-4000-8000-000000000107
+
+	column league_strength_index
+		dataType: double
+		formatString: 0.000
+		summarizeBy: average
+		sourceColumn: league_strength_index
+		lineageTag: e1000000-0000-4000-8000-000000000108
+
+	partition dim_league_tier = entity
+		mode: directLake
+		source
+			entityName: dim_league_tier
+			schemaName: dbo
+			expressionSource: DatabaseQuery

@@ -1,16 +1,20 @@
-> **Kurzüberblick:** Moneyball in Fabric ist ein End-to-End-Showcase für Microsoft Fabric und Power BI: Fair-Value-Modellierung des Transfermarkts der europäischen Top-5-Ligen über ein Medallion-Lakehouse, eine ökonometrische OLS-Baseline, LightGBM mit SHAP und ein Direct-Lake-Semantikmodell. Die Pipeline lädt den offenen CC0-Datensatz [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) zur Laufzeit; der Upstream-Stand ist Sommer 2026 (unvollständiges Sommertransferfenster).
-
 # Moneyball in Fabric — Football Transfer Market Fair-Value Modeling
 
-End-to-end Microsoft Fabric showcase for **Top-5 European domestic leagues** (Bundesliga `L1`, Premier League `GB1`, LaLiga `ES1`, Serie A `IT1`, Ligue 1 `FR1`).
+End-to-end Microsoft Fabric showcase for **Top-5 European domestic leagues** (Bundesliga `L1`, Premier League `GB1`, LaLiga `ES1`, Serie A `IT1`, Ligue 1 `FR1`) plus **16 European first-tier scouting leagues** present in the same CC0 extract (Eredivisie, Liga Portugal, Belgian Pro League, and others — see [docs/data_sources.md](docs/data_sources.md)).
 
-The repository implements a Medallion Lakehouse, a leakage-safe temporal train/validation/test split, two fair-value models (interpretable OLS and a tree model with SHAP), Direct Lake TMDL, a dark-first Power BI theme, and a four-page report blueprint.
+The repository implements a Medallion Lakehouse, a leakage-safe temporal train/validation/test split, fair-value models (interpretable OLS, LightGBM, XGBoost, CatBoost with SHAP), Direct Lake TMDL, a dark-first Power BI theme, and an **eight-page** report blueprint.
 
-Notebooks still compute scores at runtime and write them to Gold. The **Verified Benchmark Results** section below is a frozen copy of one live R2 run (`scripts/r2_validation.py`, 2 December 2026 UTC) — it contains only numbers produced by that run.
+Notebooks still compute scores at runtime and write them to Gold (`gold_sprint_metrics`). Numbers in this README are labelled by origin:
+
+- **Frozen Top-5 benchmark** — `scripts/r2_validation.py` + live Fabric run on 2026-12-02 (unchanged).
+- **Local analytical-scope sprint** — `scripts/local_sprint_metrics.py` on the same CC0 R2 extract (`docs/local_sprint_metrics.json`, finished `2026-12-02T21:12:04+00:00`). These are **not** comparable to the Top-5 LightGBM test R² 0.542 (different population, 21 leagues).
+- **Live Fabric after this sprint** — filled when notebooks 01–09 are imported and run in the UI. Placeholders: `<!-- LIVE_FABRIC:… -->`.
 
 ## Showcase Preview
 
 Live Dark-First Power BI report **Moneyball Fair Value Showcase** in workspace `Moneyball-Fabric-Showcase`, bound to Direct Lake on OneLake semantic model **Moneyball Fair Value**.
+
+**Pages 1–4** (live Fabric screenshots, 2026-12-02):
 
 **Page 1 — Executive Overview.** Latest-snapshot market value versus LightGBM fair value by league, plus the most undervalued test-split players.
 
@@ -28,6 +32,15 @@ Live Dark-First Power BI report **Moneyball Fair Value Showcase** in workspace `
 
 ![Club Transfer Efficiency](docs/assets/report-p4-club-transfer-efficiency.png)
 
+**Pages 5–8** are produced in Fabric by notebook 09 (`update_report_from_reportjson`). Live screenshots: `<!-- LIVE_FABRIC:report_pages_5_8_screenshots -->`
+
+| Page | Title |
+| --- | --- |
+| 5 | Valuation Trajectory & Age Curves |
+| 6 | Replacement Finder & Player Similarity |
+| 7 | Transfer Market ROI & League Arbitrage |
+| 8 | Model Diagnostics & Governance |
+
 **Direct Lake star schema** in the Fabric model view over Lakehouse `lh_moneyball`.
 
 ![Direct Lake star schema](docs/assets/direct-lake-star-schema.png)
@@ -36,16 +49,21 @@ Live Dark-First Power BI report **Moneyball Fair Value Showcase** in workspace `
 
 ![Architecture](docs/architecture.svg)
 
+Also: [docs/architecture.md](docs/architecture.md) (Mermaid) · [docs/assets/architecture.png](docs/assets/architecture.png)
+
 ```mermaid
 flowchart LR
-  R2["Cloudflare R2<br/>dcaribou/transfermarkt-datasets<br/>csv.gz · no auth"] --> B["Bronze Delta<br/>bronze_* · full extract<br/>ETag / Last-Modified / row_count"]
-  B --> S["Silver<br/>types · age · fee class<br/>Top-5 filter · summer 2026 flags<br/>season stats / per-90"]
-  S --> G["Gold star schema<br/>dims + facts · V-Order / ZORDER"]
-  G --> DS["Fabric Data Science<br/>OLS log-MV · LightGBM + SHAP<br/>MLflow"]
+  R2["Cloudflare R2<br/>dcaribou/transfermarkt-datasets<br/>csv.gz · CC0 · no auth"] --> B["Bronze Delta<br/>01 · full extract"]
+  B --> S["Silver 02 Top-5 · 06 scouting"]
+  S --> G["Gold star 03 + extended 06"]
+  G --> DS["Data Science 04 + 07<br/>OLS · LGBM · XGB · CatBoost · SHAP"]
   DS --> G
-  G --> SM["Direct Lake semantic model<br/>TMDL + DAX · sempy_labs BPA"]
-  SM --> PBI["Power BI · 4 pages<br/>dark-first theme"]
+  G --> DQ["08 data quality"]
+  G --> SM["Direct Lake 05 then 09<br/>Moneyball Fair Value"]
+  SM --> PBI["Power BI · 8 pages<br/>Dark-First theme"]
 ```
+
+Official Fabric item-icon path data in the architecture drawing comes from npm `@fabric-msft/svg-icons@13.0.0` ([docs/assets/fabric-icons](docs/assets/fabric-icons)).
 
 ## Dataset, license, and cut-off
 
@@ -56,6 +74,7 @@ flowchart LR
 | Dataset license | [CC0-1.0](https://github.com/dcaribou/transfermarkt-datasets/blob/master/LICENSE) |
 | Distribution | Public Cloudflare R2 (no login): `https://pub-e682421888d945d684bcae8890b0ec20.r2.dev/data/` |
 | This repository | MIT (`LICENSE`) |
+| Second source | **None** — Transfermarkt tables exhausted; second tiers are absent from this extract ([docs/data_sources.md](docs/data_sources.md)) |
 
 **Do not commit the extract.** Bronze notebook 01 downloads `.csv.gz` at runtime (about 200 MB uncompressed across tables).
 
@@ -67,28 +86,38 @@ flowchart LR
 - `players.last_season` max **2025**
 - The **2026 summer transfer window is incomplete**. Silver/Gold set `is_incomplete_summer_2026` on transfers dated 2026-06-01 … 2026-08-31 and `is_post_snapshot_cutoff` when the date is after 2026-07-06.
 
-Bronze stores the **full** R2 extract. Silver/Gold analytical tables apply `competition_id ∈ {L1, GB1, ES1, IT1, FR1}`.
+Bronze stores the **full** R2 extract. Notebooks 02–05 analytical tables apply `competition_id ∈ {L1, GB1, ES1, IT1, FR1}`. Notebooks 06–08 expand to 21 European first-tier IDs (`ANALYTICAL_COMPETITION_IDS`). IDs such as `L2` / `GB2` (2. Bundesliga, Championship) are **not in this snapshot**.
 
 Attribution: football data © Transfermarkt, packaged by `dcaribou/transfermarkt-datasets` under CC0. This project is not affiliated with Transfermarkt.
 
 ## Repository layout
 
 ```
-src/moneyball_fabric/     # Tested transforms, features, OLS, trees, gap scoring
-notebooks/                # Fabric PySpark orchestration (01–05)
-tests/                    # pytest: fees, age/per-90, splits, models, notebooks
+src/moneyball_fabric/     # Tested transforms, features, OLS, trees, ROI, similarity, DQ
+notebooks/                # Fabric PySpark orchestration (01–09)
+tests/                    # pytest
 powerbi/semantic_model/   # Direct Lake TMDL
-powerbi/theme/            # Dark-first Power BI theme (personal brand kit)
+powerbi/theme/            # Dark-first Power BI theme
 powerbi/report_blueprint.md
 docs/architecture.svg
-docs/assets/              # Live Fabric report + star-schema screenshots
+docs/architecture.md
+docs/data_sources.md
+docs/graphics.md
+docs/local_sprint_metrics.json
+docs/assets/              # Live screenshots + generated Dark-First charts
+scripts/local_sprint_metrics.py
+scripts/make_graphics.py
+scripts/r2_validation.py
+scripts/write_notebooks.py
 ```
 
 ## Fair-value methodology
 
-**Target.** `log(market_value_in_eur)` at each historical valuation date (Top-5 club at that date).
+**Target.** `log(market_value_in_eur)` at each historical valuation date (club in scope at that date).
 
-**Features.** Age and age² at the valuation date; position and league fixed effects; **lagged** season performance (minutes, goals/90, assists/90, appearance share) from the previous season only; `international_caps` and `international_goals` from the current players snapshot (not historically versioned — interpret as career-to-date at extract time).
+**Features (notebook 04, Top-5).** Age and age² at the valuation date; position and league fixed effects; **lagged** season performance (minutes, goals/90, assists/90, appearance share) from the previous season only; `international_caps` and `international_goals` from the current players snapshot (not historically versioned — interpret as career-to-date at extract time).
+
+**Sprint features (notebook 07, analytical scope).** The same lagged block plus **age-curve residual** (position quadratic peak), **league-strength index** (median log-MV vs Premier League `GB1` = 1), and career / minutes-efficiency / availability features from `fact_player_career`.
 
 **Split (observation season, July–June).**
 
@@ -102,15 +131,129 @@ The same player may appear in several splits at different dates. Observation key
 
 **Model 1 — OLS.** Interpretable `statsmodels` OLS: coefficients, standard errors, implied peak age `-β_age / (2 β_age²)`, league premiums versus Premier League (`GB1`).
 
-**Model 2 — tree.** LightGBM, with XGBoost or `HistGradientBoostingRegressor` fallback. Same feature set plus interactions (`age × goals/90_lag`, `age × minutes_lag`, `appearance_share × goals/90_lag`). Per-row top SHAP drivers explain under/over-valuation.
+**Model 2 — trees.** LightGBM (notebook 04), then LightGBM vs XGBoost vs CatBoost with time-based CV (notebook 07). Per-row top SHAP drivers explain under/over-valuation.
 
-**Outputs.** `fact_player_fair_value` (observed MV, OLS and tree fair value, residual, gap EUR and %, undervalued z-score, SHAP drivers, model version) and `fact_model_diagnostics`. Paid transfers (`transfer_fee > 0`) are compared to the latest fair value **on or before** the transfer date.
+**Replacement Finder.** Cosine / kNN similarity over normalised performance + profile features → `fact_player_similarity` (top-k cheaper peers per target, similarity score and fair-value gap).
+
+**Outputs.** `fact_player_fair_value`, `fact_model_diagnostics` / `gold_model_diagnostics`, `fact_transfers_roi`, `fact_player_valuation_history`, `dim_age_curve`, `gold_data_quality_results`. Paid transfers (`transfer_fee > 0`) are compared to market value 12 and 24 months later (ROI %) and, in notebook 04, to the latest fair value **on or before** the transfer date.
 
 **Fee coding.** Upstream contract: `transfer_fee` is null if unknown, `0` if free, `> 0` if paid. Silver keeps that distinction (`fee_class` = `unknown` / `free` / `paid`).
 
+## Local sprint metrics (CC0 R2, analytical scope)
+
+Computed by `python3 scripts/local_sprint_metrics.py` on `/tmp/moneyball-r2` (same extract as the Top-5 freeze). Run finished **2026-12-02T21:12:04+00:00**. Full dump: [`docs/local_sprint_metrics.json`](docs/local_sprint_metrics.json).
+
+### Bronze (full extract)
+
+| Table | Rows |
+| --- | ---: |
+| competitions | 65 |
+| clubs | 796 |
+| players | 50,149 |
+| player_valuations | 656,301 |
+| transfers | 175,165 |
+| appearances | 1,894,350 |
+| games | 88,958 |
+| club_games | 177,916 |
+
+Second-tier competition IDs present: **none**.
+
+### Silver
+
+| Table | Top-5 (02) | Analytical 21 leagues (06) |
+| --- | ---: | ---: |
+| competitions | 5 | 21 |
+| clubs | 176 | 528 |
+| players | 14,639 | 32,562 |
+| player_valuations | 192,331 | 448,607 |
+| transfers | 32,951 | 71,947 |
+| games | 25,241 | 53,915 |
+| appearances | 726,823 | 1,434,393 |
+| player_season_stats | 38,555 | 83,347 |
+| club_games | 50,482 | 107,830 |
+
+### Gold extended (notebook 06, local)
+
+| Table | Rows |
+| --- | ---: |
+| dim_league_tier | 21 |
+| dim_age_curve | 5 |
+| fact_age_curve_point | 125 |
+| fact_player_valuation_history | 448,607 |
+| fact_transfers_roi | 12,855 |
+| fact_player_career | 78,677 |
+
+**Transfer ROI** (paid fees with a later valuation): n = **12,855**; with 12-month follow-up **11,157**; with 24-month follow-up **11,504**. Median ROI **25.0%** at 12 months, **37.5%** at 24 months.
+
+**Position age-curve peaks** (quadratic `log_mv ~ age + age²`; R² is low because age-only — used for peak age, not as the fair-value model):
+
+| Position | n | Peak age | Curve R² |
+| --- | ---: | ---: | ---: |
+| Attack | 122,598 | 27.10 | 0.089 |
+| Defender | 146,406 | 27.31 | 0.125 |
+| Goalkeeper | 47,918 | 29.28 | 0.183 |
+| Midfield | 130,282 | 27.23 | 0.110 |
+
+![Position age curves](docs/assets/age-curves.png)
+
+**League-strength index** (median log market value vs `GB1` = 1.000), local:
+
+| ID | League | Index | n valuations |
+| --- | --- | ---: | ---: |
+| GB1 | Premier League | 1.000 | 33,748 |
+| ES1 | LaLiga | 0.944 | 37,561 |
+| L1 | Bundesliga | 0.926 | 37,049 |
+| FR1 | Ligue 1 | 0.926 | 33,560 |
+| C1 | Swiss Super League | 0.911 | 5,399 |
+| IT1 | Serie A | 0.902 | 50,413 |
+| BE1 | Jupiler Pro League | 0.892 | 28,471 |
+| A1 | Austrian Bundesliga | 0.892 | 4,653 |
+| KR1 | HNL | 0.886 | 3,863 |
+| PO1 | Liga Portugal | 0.880 | 30,930 |
+| TR1 | Süper Lig | 0.880 | 47,666 |
+| SE1 | Allsvenskan | 0.880 | 5,171 |
+| SER1 | Super Liga Srbije | 0.880 | 5,203 |
+| NL1 | Eredivisie | 0.873 | 29,860 |
+| PL1 | Ekstraklasa | 0.873 | 6,786 |
+| RO1 | Romanian Superliga | 0.873 | 5,761 |
+| NO1 | Eliteserien | 0.865 | 4,354 |
+| TS1 | Chance Liga | 0.865 | 5,844 |
+| GR1 | Super League 1 | 0.856 | 33,498 |
+| DK1 | Superliga | 0.846 | 20,721 |
+| SC1 | Scottish Premiership | 0.846 | 18,096 |
+
+![League strength](docs/assets/league-arbitrage.png)
+
+### Model comparison (notebook 07, local, n_estimators=200)
+
+Model-ready rows after lag-season dropna on the **analytical** scope: train **125,331** · validation **10,529** · test **10,861**. Best test model: **lightgbm**.
+
+| Model | Split | n | Log R² | Log RMSE | EUR MAE | EUR MedAE |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| LightGBM | validation | 10,529 | 0.638 | 0.948 | €5,352,165 | €1,485,424 |
+| LightGBM | test | 10,861 | 0.620 | 0.996 | €5,733,427 | €1,501,339 |
+| XGBoost | validation | 10,529 | 0.637 | 0.949 | €5,320,165 | €1,490,370 |
+| XGBoost | test | 10,861 | 0.619 | 0.997 | €5,705,265 | €1,463,902 |
+| CatBoost | validation | 10,529 | 0.629 | 0.960 | €5,460,592 | €1,475,622 |
+| CatBoost | test | 10,861 | 0.611 | 1.008 | €5,825,283 | €1,499,945 |
+
+![Model comparison](docs/assets/model-comparison.png)
+
+Replacement Finder (local): **5,369** similarity rows, mean cosine score **0.922**.
+
+Data quality (local Great-Expectations-style suite on Top-5 Gold): **22** checks, **1** failure — `expect_column_values_to_be_between` on `fact_player_valuation.age_at_valuation` (1 row outside `[14, 50]`). That is an upstream data issue, not a pipeline crash.
+
+![Predicted vs actual (labelled subsample)](docs/assets/pred-vs-actual-labelled.png)
+
+![SHAP feature importance](docs/assets/shap-importance.png)
+
+![SHAP beeswarm](docs/assets/shap-beeswarm.png)
+
+Live Fabric notebook 07 MLflow run id: `<!-- LIVE_FABRIC:mlflow_run_07 -->`. Live `SPRINT_METRICS_01`…`09`: `<!-- LIVE_FABRIC:sprint_metrics_01_09 -->`.
+
 ## Verified Benchmark Results (R2 Snapshot, Cut-off Summer 2026)
 
-Frozen run against the public Cloudflare R2 extract. **Not invented.** Reproduce with `python3 scripts/r2_validation.py` after downloading `.csv.gz` files to `/tmp/moneyball-r2` (never commit the extract).
+Frozen **Top-5** run against the public Cloudflare R2 extract. **Not invented.** Reproduce with `python3 scripts/r2_validation.py` after downloading `.csv.gz` files to `/tmp/moneyball-r2` (never commit the extract).
 
 | Field | Value |
 | --- | --- |
@@ -122,7 +265,7 @@ Frozen run against the public Cloudflare R2 extract. **Not invented.** Reproduce
 | Fact FK orphans (`player_id` / `club_id` / `competition_id`) | 0 |
 | Paid-transfer as-of matches | 3,437 |
 
-### Bronze / Silver / Gold row counts
+### Bronze / Silver / Gold row counts (Top-5)
 
 Bronze = full extract. Silver/Gold analytical tables = Top-5 domestic first tier (`L1`, `GB1`, `ES1`, `IT1`, `FR1`) unless noted.
 
@@ -147,12 +290,12 @@ Top-5 Silver `transfer_fee` coding: **unknown 4,369** (null) · **free 20,889** 
 
 Model-ready rows after lag-season dropna (used for OLS/LightGBM): train **56,089** (≤ 2023/24) · validation **4,889** (2024/25) · test **5,134** (2025/26).
 
-### OLS vs LightGBM — validation & test
+### OLS vs LightGBM — validation & test (Top-5)
 
 Target: `log(market_value_in_eur)`. EUR errors are on `exp(prediction)` vs observed market value.
 
 | Model | Split | n | Log R² | Log RMSE | EUR MAE | EUR MedAE |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | OLS | validation (2024/25) | 4,889 | 0.410 | 1.008 | €9,723,049 | €3,635,398 |
 | OLS | test (2025/26) | 5,134 | 0.387 | 1.051 | €10,220,551 | €4,018,578 |
 | LightGBM | validation (2024/25) | 4,889 | 0.582 | 0.849 | €8,097,085 | €3,258,021 |
@@ -160,7 +303,7 @@ Target: `log(market_value_in_eur)`. EUR errors are on `exp(prediction)` vs obser
 
 Train (n = 56,089): OLS Log R² 0.564 / Log RMSE 0.955 / EUR MAE €6,873,107 / EUR MedAE €2,074,356. LightGBM Log R² 0.745 / Log RMSE 0.731 / EUR MAE €4,482,394 / EUR MedAE €1,670,065.
 
-### Econometric OLS (train)
+### Econometric OLS (train, Top-5)
 
 | Quantity | Estimate |
 | --- | --- |
@@ -170,7 +313,7 @@ Train (n = 56,089): OLS Log R² 0.564 / Log RMSE 0.955 / EUR MAE €6,873,107 / 
 | `age²` | −0.01100 (SE 0.00018) |
 | Peak age −β_age / (2 β_age²) | **22.61 years** |
 
-The vertex is younger than typical “peak market-value age” figures in the football literature because lagged minutes and per-90 rates already carry most of the productivity–age channel in this specification.
+The vertex is younger than typical “peak market-value age” figures in the football literature because lagged minutes and per-90 rates already carry most of the productivity–age channel in this specification. The sprint **position** curves above (peak ~27–29) are a different model: age-only, no lagged minutes.
 
 League log-premiums versus Premier League (`GB1` reference), converted with `exp(β) − 1`:
 
@@ -182,7 +325,7 @@ League log-premiums versus Premier League (`GB1` reference), converted with `exp
 | Bundesliga (L1) | −0.642 | −47.4% |
 | Ligue 1 (FR1) | −0.793 | −54.7% |
 
-### Top 5 SHAP drivers (LightGBM, 2025/26 test, mean \|SHAP\|)
+### Top 5 SHAP drivers (LightGBM, 2025/26 test, mean \|SHAP\|, Top-5)
 
 | Rank | Feature | Mean \|SHAP\| (log-EUR) |
 | ---: | --- | ---: |
@@ -228,7 +371,7 @@ As-of join: latest model-ready valuation **on or before** `transfer_date`. Names
 
 Positive surplus = buyer paid less than the model’s as-of fair value. Transfermarkt’s recorded `transfer_fee` can be a remaining fee / structured deal (the Alexander-Arnold €10m row is the upstream figure, not a reconstructed market price).
 
-### Verified Live Fabric Run (2026-12-02)
+### Verified Live Fabric Run (2026-12-02) — notebooks 01–05
 
 Frozen from the live Microsoft Fabric workspace. **Not invented.**
 
@@ -244,13 +387,23 @@ Frozen from the live Microsoft Fabric workspace. **Not invented.**
 | Fair-value rows | **66,112** across **7,655** players, each with strictly one `is_latest_snapshot = True` |
 | SHAP labels | `International Caps`, `Minutes Played (Prev. Season)`, `Player Age`, `Premier League`, `Assists / 90 (Prev. Season)`, `Goals / 90 (Prev. Season)` |
 | Paid transfers evaluated | **3,437** (MAE **€7.15M**) |
-| Semantic model | Direct Lake on OneLake **Moneyball Fair Value** — 11 Gold tables, 21 relationships, 13 DAX measures |
+| Semantic model | Direct Lake on OneLake **Moneyball Fair Value** — 11 Gold tables, 21 relationships, 13 DAX measures (pre-sprint) |
 | Semi-additive latest snapshot (test split) | **2,057** players · **€28.53B** market value · **€16.18B** fair value |
 | Direct Lake fallback | **0** tables (`FallbackReasonID` 0) |
 | VertiPaq | **5.95 MB** (6,242,328 bytes) |
 | BPA (post-hardening) | **0** errors / **73** warnings / **428** info |
 | BPA hardening | Automated TOM via `sempy_labs`: warnings **179 → 73** (**−106** / **−59.2%**) |
-| Report | Dark-First **Moneyball Fair Value Showcase** — `Executive Overview`, `Undervalued XI & Scouting`, `Model Explainability`, `Club Transfer Efficiency`. Display headers `Player`, `Position`, `Club`, `Primary Driver`, `Secondary Driver`, `Third Driver`; Page 3 is one row per player. |
+| Report | Dark-First **Moneyball Fair Value Showcase** — pages 1–4 as listed above |
+
+![BPA / VertiPaq before vs after](docs/assets/governance-bpa-vertipaq.png)
+
+**After notebooks 06–09 (live Fabric):** BPA errors `<!-- LIVE_FABRIC:bpa_errors_after -->` · BPA warnings `<!-- LIVE_FABRIC:bpa_warnings_after -->` · VertiPaq MB `<!-- LIVE_FABRIC:vertipaq_mb_after -->` · Direct Lake fallbacks `<!-- LIVE_FABRIC:direct_lake_fallbacks_after -->` · DAX measure count `<!-- LIVE_FABRIC:dax_measure_count_after -->` · calculation group Metric Switcher `<!-- LIVE_FABRIC:calculation_group_metric_switcher -->` · report pages `<!-- LIVE_FABRIC:report_page_count -->`.
+
+Regenerate the governance chart after the live run:
+
+```bash
+python3 scripts/make_graphics.py --bpa-after N --vertipaq-after-mb X --fallbacks-after 0
+```
 
 ## Local tests
 
@@ -259,30 +412,34 @@ python -m pip install -e ".[dev,ml]"
 python -m pytest
 ```
 
-The suite uses synthetic fixtures. It does not download the 200 MB snapshot.
+The suite uses synthetic fixtures plus the committed `docs/local_sprint_metrics.json`. It does not download the 200 MB snapshot.
 
 ## Microsoft Fabric reproduction
 
-1. **Workspace + Lakehouse.** Create a Fabric workspace named `Moneyball-Fabric-Showcase` and a Lakehouse named `lh_moneyball` (or match `powerbi/semantic_model/definition/expressions.tmdl`).
+1. **Workspace + Lakehouse.** Create a Fabric workspace named `Moneyball-Fabric-Showcase` and a Lakehouse named `lh_moneyball` (or match `powerbi/semantic_model/definition/expressions.tmdl`). Trial capacity, default Spark runtime.
 2. **Upload this repository** to `Files/moneyball-fabric` in the Lakehouse (Git integration or manual upload). Do not upload `data/`.
-3. **Attach the Lakehouse** as the default lakehouse on notebooks `01`–`05`.
+3. **Attach the Lakehouse** as the default lakehouse on notebooks `01`–`09`.
 4. **Spark settings (recommended).** Enable V-Order / optimize write (notebook 03 also sets these confs). Medium pool is enough; appearances and lineups stay on Spark in notebook 01.
-5. **Run in order.**
+5. **Import and run in order** (each notebook is self-contained, idempotent overwrite, ends with `SPRINT_METRICS_<nn>` JSON + `gold_sprint_metrics`):
    1. `notebooks/01_bronze_ingest.ipynb` — HTTP GET of each `.csv.gz` with a browser User-Agent (R2 rejects empty UA), log `bronze_ingest_meta`, write `bronze_*`.
    2. `notebooks/02_silver_transform.ipynb` — types, ages, fee class, Top-5, summer 2026 flags, season stats.
    3. `notebooks/03_gold_star_schema.ipynb` — star schema + `OPTIMIZE … ZORDER`.
-   4. `notebooks/04_ml_fair_value_models.ipynb` — `%pip install shap`, OLS + tree, MLflow if available, Gold ML facts.
-   5. `notebooks/05_sempy_labs_governance.ipynb` — Direct Lake on OneLake model `Moneyball Fair Value` over `lh_moneyball`, TOM relationships/measures, BPA / VertiPaq / fallback → `gold_model_health`.
+   4. `notebooks/04_ml_fair_value_models.ipynb` — `%pip install -q shap`, OLS + LightGBM, MLflow if available, Gold ML facts.
+   5. `notebooks/05_sempy_labs_governance.ipynb` — Direct Lake on OneLake model `Moneyball Fair Value` over `lh_moneyball`, TOM relationships/measures, BPA / VertiPaq / fallback → `gold_model_health`, 4-page report.
+   6. `notebooks/06_extended_data.ipynb` — scouting leagues, valuation history, transfer ROI, age curves, career features.
+   7. `notebooks/07_advanced_ml.ipynb` — `%pip install -q xgboost catboost shap`, model comparison, breakout classifier, Replacement Finder.
+   8. `notebooks/08_data_quality.ipynb` — Great-Expectations-style PySpark/pandas checks → `gold_data_quality_results`.
+   9. `notebooks/09_semantic_model_expansion.ipynb` — `%pip install -q semantic-link-labs`, bind new Gold tables, sprint DAX + Metric Switcher calculation group, rebuild **8-page** Showcase via `update_report_from_reportjson`, re-apply Dark-First, rerun BPA.
 6. **SQL endpoint.** In `expressions.tmdl`, replace `YOUR_SQL_ENDPOINT.datawarehouse.fabric.microsoft.com` if the generated Direct Lake on OneLake model is rebound to a SQL endpoint.
 7. **Semantic model.** Publish `powerbi/semantic_model` (Fabric Git) or create a Direct Lake model over the Gold tables using the TMDL as the contract. Relationships and DAX live under `definition/`.
-8. **Report.** Create a Power BI report with four pages as in [`powerbi/report_blueprint.md`](powerbi/report_blueprint.md). Import [`powerbi/theme/emil-dark-first-theme.json`](powerbi/theme/emil-dark-first-theme.json).
+8. **Report.** Eight pages as in [`powerbi/report_blueprint.md`](powerbi/report_blueprint.md). Theme: [`powerbi/theme/emil-dark-first-theme.json`](powerbi/theme/emil-dark-first-theme.json).
 
 Core logic is imported from `src/moneyball_fabric`. On Fabric, notebooks prepend `/lakehouse/default/Files/moneyball-fabric/src` to `sys.path`.
 
 ### Direct Lake notes
 
-- Gold tables are the Direct Lake entities (`dim_*`, `fact_*`).
-- `_Measures` holds the report KPI DAX: `Market Value EUR`, `Fair Value EUR`, `Fair Value OLS EUR`, `Valuation Gap EUR`, `Valuation Gap %`, `Undervalued Score`, `Players Evaluated`, `Paid Transfer Fee EUR`, `Transfer Surplus EUR`, `Club Transfer Efficiency %`, `Model MAE EUR`, `Model R2 Log`. Valuation / scouting totals are **semi-additive** (latest `fact_player_fair_value[date]` per `player_id`).
+- Gold tables are the Direct Lake entities (`dim_*`, `fact_*`, `gold_*`).
+- `_Measures` holds 25 DAX measures (13 core + 12 sprint): including `YoY Valuation Growth`, `Transfer ROI %`, `Undervaluation Index`, `Age-Adjusted Fair Value`, `Dynamic Top-N Rank`, peer-group similarity, BPA / VertiPaq / fallback cards. Valuation / scouting totals are **semi-additive** (latest `fact_player_fair_value[date]` per `player_id`).
 - Buying-club efficiency uses the active relationship `fact_transfer[to_club_id] → dim_club`. `from_club_id` is inactive.
 - `gold_model_health` is written only after a real `sempy_labs` run in Fabric; local executions store a skipped-run row and do not invent BPA counts.
 
@@ -297,9 +454,10 @@ Core logic is imported from `src/moneyball_fabric`. On Fabric, notebooks prepend
 | Vibrant Coral | `#FF6F59` |
 | Cyber Gold | `#FFC857` |
 | Light text | `#F4F4F6`, `#FFFFFF` |
+| Hairline | `#DDE0E4` |
 
 Headlines: Space Grotesk / Plus Jakarta Sans. Body: Inter. Code: JetBrains Mono.
 
 ## License
 
-MIT for this repository’s code, notebooks, TMDL, theme, and documentation. Football data remains CC0 via `dcaribou/transfermarkt-datasets`, with attribution to Transfermarkt as the original publication site.
+MIT for this repository’s code, notebooks, TMDL, theme, and documentation. Football data remains CC0 via `dcaribou/transfermarkt-datasets`, with attribution to Transfermarkt as the original publication site. Fabric item icons in `docs/assets/fabric-icons` are from `@fabric-msft/svg-icons` (see `SOURCE.txt` there).

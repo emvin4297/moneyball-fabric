@@ -1,0 +1,61 @@
+table fact_player_similarity
+	lineageTag: e7000000-0000-4000-8000-000000000001
+
+	column target_player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: target_player_id
+		lineageTag: e7000000-0000-4000-8000-000000000101
+
+	column similar_player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: similar_player_id
+		lineageTag: e7000000-0000-4000-8000-000000000102
+
+	column rank
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: rank
+		lineageTag: e7000000-0000-4000-8000-000000000103
+
+	column similarity_score
+		dataType: double
+		formatString: 0.000
+		summarizeBy: average
+		sourceColumn: similarity_score
+		lineageTag: e7000000-0000-4000-8000-000000000104
+
+	column target_name
+		dataType: string
+		sourceColumn: target_name
+		lineageTag: e7000000-0000-4000-8000-000000000105
+
+	column similar_name
+		dataType: string
+		sourceColumn: similar_name
+		lineageTag: e7000000-0000-4000-8000-000000000106
+
+	column market_value_gap_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: market_value_gap_eur
+		lineageTag: e7000000-0000-4000-8000-000000000107
+
+	column fair_value_gap_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: fair_value_gap_eur
+		lineageTag: e7000000-0000-4000-8000-000000000108
+
+	partition fact_player_similarity = entity
+		mode: directLake
+		source
+			entityName: fact_player_similarity
+			schemaName: dbo
+			expressionSource: DatabaseQuery

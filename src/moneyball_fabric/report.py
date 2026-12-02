@@ -1,0 +1,799 @@
+"""Deterministic Dark-First Power BI report.json for the 8-page showcase."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from moneyball_fabric.config import BRAND, SHOWCASE_REPORT_PAGES
+
+PAGE_WIDTH = 1280
+PAGE_HEIGHT = 720
+
+
+def _uid(seed: str) -> str:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"moneyball-fabric:{seed}").hex[:20]
+
+
+def _col(entity: str, prop: str) -> dict[str, Any]:
+    return {"Column": {"Expression": {"SourceRef": {"Entity": entity}}, "Property": prop}}
+
+
+def make_filter(entity: str, prop: str, val_literal: str, *, seed: str) -> dict[str, Any]:
+    return {
+        "name": _uid(f"filter:{seed}"),
+        "expression": _col(entity, prop),
+        "filter": {
+            "Version": 2,
+            "From": [{"Name": "f", "Entity": entity, "Type": 0}],
+            "Where": [
+                {
+                    "Condition": {
+                        "In": {
+                            "Expressions": [
+                                {"Column": {"Expression": {"SourceRef": {"Source": "f"}}, "Property": prop}}
+                            ],
+                            "Values": [[{"Literal": {"Value": val_literal}}]],
+                        }
+                    }
+                }
+            ],
+        },
+        "type": "Categorical",
+        "howCreated": 1,
+    }
+
+
+def make_bool_filter(entity: str, prop: str, value: bool, *, seed: str) -> dict[str, Any]:
+    return make_filter(entity, prop, "true" if value else "false", seed=seed)
+
+
+def _card(x: int, y: int, w: int, h: int, entity: str, measure_name: str, *, seed: str) -> dict[str, Any]:
+    qref = f"{entity}.{measure_name}"
+    cfg = {
+        "name": _uid(f"card:{seed}"),
+        "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 1000, "width": w, "height": h, "tabOrder": 1000}}],
+        "singleVisual": {
+            "visualType": "card",
+            "projections": {"Values": [{"queryRef": qref}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "m", "Entity": entity, "Type": 0}],
+                "Select": [
+                    {
+                        "Measure": {"Expression": {"SourceRef": {"Source": "m"}}, "Property": measure_name},
+                        "Name": qref,
+                        "NativeReferenceName": measure_name,
+                    }
+                ],
+            },
+            "drillFilterOtherVisuals": True,
+        },
+    }
+    return {"x": x, "y": y, "z": 1000, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
+
+
+def _bar(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    cat_entity: str,
+    cat_col: str,
+    measures: list[tuple[str, str]],
+    title: str,
+    *,
+    seed: str,
+    filters: list | None = None,
+    cat_label: str | None = None,
+) -> dict[str, Any]:
+    aliases: dict[str, str] = {}
+    from_list: list[dict[str, Any]] = []
+
+    def alias(ent: str) -> str:
+        if ent not in aliases:
+            aliases[ent] = f"t{len(aliases)}"
+            from_list.append({"Name": aliases[ent], "Entity": ent, "Type": 0})
+        return aliases[ent]
+
+    ca = alias(cat_entity)
+    cat_qref = f"{cat_entity}.{cat_col}"
+    selects = [{"Column": {"Expression": {"SourceRef": {"Source": ca}}, "Property": cat_col}, "Name": cat_qref}]
+    y_proj = []
+    for me, mn in measures:
+        ma = alias(me)
+        mq = f"{me}.{mn}"
+        y_proj.append({"queryRef": mq})
+        selects.append({"Measure": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
+    sort_e, sort_m = measures[0]
+    cfg = {
+        "name": _uid(f"bar:{seed}"),
+        "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 2000, "width": w, "height": h, "tabOrder": 2000}}],
+        "singleVisual": {
+            "visualType": "clusteredBarChart",
+            "projections": {"Category": [{"queryRef": cat_qref, "active": True}], "Y": y_proj},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": from_list,
+                "Select": selects,
+                "OrderBy": [
+                    {
+                        "Direction": 2,
+                        "Expression": {
+                            "Measure": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}
+                        },
+                    }
+                ],
+            },
+            "drillFilterOtherVisuals": True,
+            "vcObjects": {
+                "title": [
+                    {
+                        "properties": {
+                            "show": {"expr": {"Literal": {"Value": "true"}}},
+                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
+                        }
+                    }
+                ]
+            },
+        },
+    }
+    if cat_label:
+        cfg["singleVisual"]["columnProperties"] = {cat_qref: {"displayName": cat_label}}
+    return {
+        "x": x,
+        "y": y,
+        "z": 2000,
+        "width": w,
+        "height": h,
+        "config": json.dumps(cfg),
+        "filters": json.dumps(filters or []),
+    }
+
+
+def _line(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    cat_entity: str,
+    cat_col: str,
+    measures: list[tuple[str, str]],
+    title: str,
+    *,
+    seed: str,
+) -> dict[str, Any]:
+    visual = _bar(x, y, w, h, cat_entity, cat_col, measures, title, seed=seed)
+    cfg = json.loads(visual["config"])
+    cfg["singleVisual"]["visualType"] = "lineChart"
+    visual["config"] = json.dumps(cfg)
+    return visual
+
+
+def _scatter(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    x_entity: str,
+    x_col: str,
+    y_entity: str,
+    y_col: str,
+    title: str,
+    *,
+    seed: str,
+    legend_entity: str | None = None,
+    legend_col: str | None = None,
+    x_kind: str = "meas",
+    y_kind: str = "meas",
+) -> dict[str, Any]:
+    aliases: dict[str, str] = {}
+    from_list: list[dict[str, Any]] = []
+
+    def alias(ent: str) -> str:
+        if ent not in aliases:
+            aliases[ent] = f"t{len(aliases)}"
+            from_list.append({"Name": aliases[ent], "Entity": ent, "Type": 0})
+        return aliases[ent]
+
+    def select(kind: str, ent: str, col: str) -> tuple[str, dict[str, Any]]:
+        a = alias(ent)
+        qref = f"{ent}.{col}"
+        if kind == "meas":
+            node = {"Measure": {"Expression": {"SourceRef": {"Source": a}}, "Property": col}, "Name": qref}
+        else:
+            node = {"Column": {"Expression": {"SourceRef": {"Source": a}}, "Property": col}, "Name": qref}
+        return qref, node
+
+    x_q, x_sel = select(x_kind, x_entity, x_col)
+    y_q, y_sel = select(y_kind, y_entity, y_col)
+    projections = {"X": [{"queryRef": x_q}], "Y": [{"queryRef": y_q}]}
+    selects = [x_sel, y_sel]
+    if legend_entity and legend_col:
+        lq, lsel = select("col", legend_entity, legend_col)
+        projections["Series"] = [{"queryRef": lq, "active": True}]
+        selects.append(lsel)
+    cfg = {
+        "name": _uid(f"scatter:{seed}"),
+        "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 2500, "width": w, "height": h, "tabOrder": 2500}}],
+        "singleVisual": {
+            "visualType": "scatterChart",
+            "projections": projections,
+            "prototypeQuery": {"Version": 2, "From": from_list, "Select": selects},
+            "drillFilterOtherVisuals": True,
+            "vcObjects": {
+                "title": [
+                    {
+                        "properties": {
+                            "show": {"expr": {"Literal": {"Value": "true"}}},
+                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
+                        }
+                    }
+                ]
+            },
+        },
+    }
+    return {"x": x, "y": y, "z": 2500, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
+
+
+def _table(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    items: list[tuple[str, str, str, str]],
+    title: str,
+    *,
+    seed: str,
+    sort_idx: int | None = None,
+    filters: list | None = None,
+) -> dict[str, Any]:
+    aliases: dict[str, str] = {}
+    from_list: list[dict[str, Any]] = []
+
+    def alias(ent: str) -> str:
+        if ent not in aliases:
+            aliases[ent] = f"t{len(aliases)}"
+            from_list.append({"Name": aliases[ent], "Entity": ent, "Type": 0})
+        return aliases[ent]
+
+    selects = []
+    proj = []
+    for kind, ent, name, label in items:
+        a = alias(ent)
+        qref = f"{ent}.{name}"
+        proj.append({"queryRef": qref})
+        if kind == "col":
+            selects.append(
+                {
+                    "Column": {"Expression": {"SourceRef": {"Source": a}}, "Property": name},
+                    "Name": qref,
+                    "NativeReferenceName": label,
+                }
+            )
+        else:
+            selects.append(
+                {
+                    "Measure": {"Expression": {"SourceRef": {"Source": a}}, "Property": name},
+                    "Name": qref,
+                    "NativeReferenceName": label,
+                }
+            )
+    order_by = []
+    if sort_idx is not None:
+        sk, se, sn, _ = items[sort_idx]
+        sa = aliases[se]
+        expr = (
+            {"Measure": {"Expression": {"SourceRef": {"Source": sa}}, "Property": sn}}
+            if sk == "meas"
+            else {"Column": {"Expression": {"SourceRef": {"Source": sa}}, "Property": sn}}
+        )
+        order_by = [{"Direction": 2, "Expression": expr}]
+    pq: dict[str, Any] = {"Version": 2, "From": from_list, "Select": selects}
+    if order_by:
+        pq["OrderBy"] = order_by
+    cfg = {
+        "name": _uid(f"table:{seed}"),
+        "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 3000, "width": w, "height": h, "tabOrder": 3000}}],
+        "singleVisual": {
+            "visualType": "tableEx",
+            "projections": {"Values": proj},
+            "prototypeQuery": pq,
+            "drillFilterOtherVisuals": True,
+            "vcObjects": {
+                "title": [
+                    {
+                        "properties": {
+                            "show": {"expr": {"Literal": {"Value": "true"}}},
+                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
+                        }
+                    }
+                ]
+            },
+            "columnProperties": {f"{ent}.{name}": {"displayName": label} for _k, ent, name, label in items},
+        },
+    }
+    return {
+        "x": x,
+        "y": y,
+        "z": 3000,
+        "width": w,
+        "height": h,
+        "config": json.dumps(cfg),
+        "filters": json.dumps(filters or []),
+    }
+
+
+def _slicer(x: int, y: int, w: int, h: int, entity: str, col: str, title: str, *, seed: str) -> dict[str, Any]:
+    qref = f"{entity}.{col}"
+    cfg = {
+        "name": _uid(f"slicer:{seed}"),
+        "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 500, "width": w, "height": h, "tabOrder": 500}}],
+        "singleVisual": {
+            "visualType": "slicer",
+            "projections": {"Values": [{"queryRef": qref, "active": True}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "s", "Entity": entity, "Type": 0}],
+                "Select": [{"Column": {"Expression": {"SourceRef": {"Source": "s"}}, "Property": col}, "Name": qref}],
+            },
+            "drillFilterOtherVisuals": True,
+            "objects": {"data": [{"properties": {"mode": {"expr": {"Literal": {"Value": "'Dropdown'"}}}}}]},
+            "vcObjects": {
+                "title": [
+                    {
+                        "properties": {
+                            "show": {"expr": {"Literal": {"Value": "true"}}},
+                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
+                        }
+                    }
+                ]
+            },
+        },
+    }
+    return {"x": x, "y": y, "z": 500, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
+
+
+def _section(ordinal: int, display_name: str, visuals: list[dict[str, Any]], page_filters: list | None = None) -> dict:
+    return {
+        "name": f"ReportSection{_uid(f'section:{ordinal}:{display_name}')}",
+        "displayName": display_name,
+        "filters": json.dumps(page_filters or []),
+        "ordinal": ordinal,
+        "visualContainers": visuals,
+        "config": "{}",
+        "displayOption": 1,
+        "width": PAGE_WIDTH,
+        "height": PAGE_HEIGHT,
+    }
+
+
+def dark_first_theme() -> dict[str, Any]:
+    return {
+        "name": "Moneyball Dark First",
+        "dataColors": [
+            BRAND["teal"],
+            BRAND["coral"],
+            BRAND["gold"],
+            BRAND["surface_2"],
+            BRAND["muted"],
+            BRAND["surface_1"],
+            BRAND["text"],
+            BRAND["surface_0"],
+        ],
+        "foreground": BRAND["text"],
+        "foregroundNeutralSecondary": BRAND["muted"],
+        "background": BRAND["background"],
+        "backgroundLight": BRAND["surface_1"],
+        "backgroundNeutral": BRAND["surface_0"],
+        "tableAccent": BRAND["teal"],
+        "good": BRAND["teal"],
+        "neutral": BRAND["gold"],
+        "bad": BRAND["coral"],
+        "visualStyles": {
+            "*": {
+                "*": {
+                    "background": [{"color": {"solid": {"color": BRAND["surface_0"]}}, "transparency": 0}],
+                    "border": [{"show": True, "color": {"solid": {"color": BRAND["surface_2"]}}}],
+                }
+            },
+            "page": {
+                "*": {
+                    "background": [{"color": {"solid": {"color": BRAND["background"]}}, "transparency": 0}],
+                    "outspace": [{"color": {"solid": {"color": BRAND["surface_0"]}}}],
+                }
+            },
+        },
+    }
+
+
+def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dict[str, Any]:
+    """Eight-page report.json using only card / table / clustered bar / line / scatter / slicer."""
+    latest = (
+        [make_bool_filter("fact_player_fair_value", "is_latest_snapshot", True, seed="latest")]
+        if include_latest_snapshot_filter
+        else []
+    )
+    test_filter = [make_filter("fact_player_fair_value", "split_name", "'test'", seed="test")]
+
+    p1 = [
+        _card(24, 16, 240, 108, "_Measures", "Market Value EUR", seed="p1-mv"),
+        _card(276, 16, 240, 108, "_Measures", "Fair Value EUR", seed="p1-fv"),
+        _card(528, 16, 240, 108, "_Measures", "Valuation Gap EUR", seed="p1-gap"),
+        _card(780, 16, 230, 108, "_Measures", "YoY Valuation Growth", seed="p1-yoy"),
+        _card(1022, 16, 234, 108, "_Measures", "Undervaluation Index", seed="p1-idx"),
+        _slicer(24, 132, 200, 88, "dim_season", "season_label", "Season", seed="p1-season"),
+        _slicer(236, 132, 200, 88, "dim_competition", "league_name", "League", seed="p1-league"),
+        _slicer(448, 132, 200, 88, "dim_player", "position", "Position", seed="p1-pos"),
+        _bar(
+            24,
+            232,
+            500,
+            468,
+            "dim_competition",
+            "league_name",
+            [("_Measures", "Market Value EUR"), ("_Measures", "Fair Value EUR")],
+            "Market vs Fair Value by League",
+            seed="p1-bar",
+        ),
+        _table(
+            540,
+            232,
+            716,
+            468,
+            [
+                ("col", "dim_player", "name", "Player"),
+                ("col", "dim_player", "position", "Position"),
+                ("col", "dim_competition", "league_name", "League"),
+                ("meas", "_Measures", "Market Value EUR", "Market Value"),
+                ("meas", "_Measures", "Fair Value EUR", "Fair Value"),
+                ("meas", "_Measures", "Valuation Gap EUR", "Valuation Gap"),
+                ("meas", "_Measures", "Undervalued Score", "Z-Score"),
+                ("meas", "_Measures", "Dynamic Top-N Rank", "Rank"),
+            ],
+            "Top undervalued (latest snapshot)",
+            seed="p1-table",
+            sort_idx=6,
+            filters=latest,
+        ),
+    ]
+
+    p2 = [
+        _slicer(24, 16, 220, 88, "dim_competition", "league_name", "League", seed="p2-league"),
+        _slicer(256, 16, 220, 88, "dim_player", "position", "Position", seed="p2-pos"),
+        _slicer(488, 16, 220, 88, "dim_player", "sub_position", "Sub-position", seed="p2-sub"),
+        _card(720, 16, 260, 88, "_Measures", "Players Evaluated", seed="p2-n"),
+        _card(996, 16, 260, 88, "_Measures", "Undervalued Score", seed="p2-z"),
+        _table(
+            24,
+            120,
+            820,
+            580,
+            [
+                ("col", "dim_player", "name", "Player"),
+                ("col", "dim_player", "position", "Position"),
+                ("col", "dim_club", "name", "Club"),
+                ("meas", "_Measures", "Market Value EUR", "Market Value"),
+                ("meas", "_Measures", "Fair Value EUR", "Fair Value"),
+                ("meas", "_Measures", "Age-Adjusted Fair Value", "Age-Adj Fair"),
+                ("meas", "_Measures", "Valuation Gap EUR", "Gap"),
+                ("meas", "_Measures", "Undervalued Score", "Score"),
+                ("col", "fact_player_fair_value", "shap_driver_1", "Primary Driver"),
+            ],
+            "Scouting shortlist",
+            seed="p2-table",
+            sort_idx=7,
+            filters=latest,
+        ),
+        _bar(
+            860,
+            120,
+            396,
+            580,
+            "fact_player_fair_value",
+            "shap_driver_1",
+            [("_Measures", "Players Evaluated")],
+            "Primary SHAP drivers",
+            seed="p2-bar",
+            cat_label="Primary Driver",
+            filters=latest,
+        ),
+    ]
+
+    p3 = [
+        _card(24, 16, 300, 108, "_Measures", "Model R2 Log", seed="p3-r2"),
+        _card(340, 16, 300, 108, "_Measures", "Model MAE EUR", seed="p3-mae"),
+        _card(656, 16, 300, 108, "_Measures", "Fair Value EUR", seed="p3-fv"),
+        _card(972, 16, 284, 108, "_Measures", "Fair Value OLS EUR", seed="p3-ols"),
+        _table(
+            24,
+            140,
+            620,
+            260,
+            [
+                ("col", "fact_model_diagnostics", "model_name", "Model"),
+                ("col", "fact_model_diagnostics", "split_name", "Split"),
+                ("col", "fact_model_diagnostics", "n_rows", "Rows"),
+                ("col", "fact_model_diagnostics", "r2_log", "Log R2"),
+                ("col", "fact_model_diagnostics", "medae_eur", "MedAE"),
+                ("col", "fact_model_diagnostics", "mae_eur", "MAE"),
+            ],
+            "OLS vs tree across splits",
+            seed="p3-diag",
+        ),
+        _bar(
+            24,
+            420,
+            620,
+            280,
+            "dim_player",
+            "position",
+            [("_Measures", "Fair Value EUR"), ("_Measures", "Fair Value OLS EUR")],
+            "Fair value by position",
+            seed="p3-bar",
+        ),
+        _table(
+            660,
+            140,
+            596,
+            560,
+            [
+                ("col", "dim_player", "name", "Player"),
+                ("col", "fact_player_fair_value", "shap_driver_1", "Primary Driver"),
+                ("col", "fact_player_fair_value", "shap_driver_2", "Secondary Driver"),
+                ("col", "fact_player_fair_value", "shap_driver_3", "Third Driver"),
+                ("meas", "_Measures", "Valuation Gap EUR", "Gap"),
+            ],
+            "Top SHAP drivers per player",
+            seed="p3-shap",
+            sort_idx=4,
+            filters=latest,
+        ),
+    ]
+
+    p4 = [
+        _card(24, 16, 400, 108, "_Measures", "Paid Transfer Fee EUR", seed="p4-fee"),
+        _card(440, 16, 400, 108, "_Measures", "Transfer Surplus EUR", seed="p4-surplus"),
+        _card(856, 16, 400, 108, "_Measures", "Club Transfer Efficiency %", seed="p4-eff"),
+        _bar(
+            24,
+            140,
+            560,
+            560,
+            "dim_club",
+            "name",
+            [("_Measures", "Transfer Surplus EUR")],
+            "Buying clubs by surplus",
+            seed="p4-bar",
+        ),
+        _table(
+            600,
+            140,
+            656,
+            560,
+            [
+                ("col", "dim_club", "name", "Buying Club"),
+                ("meas", "_Measures", "Paid Transfer Fee EUR", "Paid Fees"),
+                ("meas", "_Measures", "Transfer Surplus EUR", "Surplus"),
+                ("meas", "_Measures", "Club Transfer Efficiency %", "Efficiency"),
+                ("meas", "_Measures", "Transfer ROI %", "ROI 12m"),
+            ],
+            "Club transfer efficiency",
+            seed="p4-table",
+            sort_idx=2,
+        ),
+    ]
+
+    p5 = [
+        _card(24, 16, 300, 108, "_Measures", "YoY Valuation Growth", seed="p5-yoy"),
+        _card(340, 16, 300, 108, "_Measures", "Age-Adjusted Fair Value", seed="p5-age"),
+        _card(656, 16, 300, 108, "_Measures", "Market Value EUR", seed="p5-mv"),
+        _slicer(972, 16, 284, 108, "dim_player", "position", "Position", seed="p5-pos"),
+        _line(
+            24,
+            140,
+            760,
+            560,
+            "fact_age_curve_point",
+            "age",
+            [("_Measures", "Age-Adjusted Fair Value")],
+            "Position age curves",
+            seed="p5-line",
+        ),
+        _table(
+            800,
+            140,
+            456,
+            560,
+            [
+                ("col", "dim_age_curve", "position", "Position"),
+                ("col", "dim_age_curve", "peak_age", "Peak Age"),
+                ("col", "dim_age_curve", "n_obs", "N"),
+                ("col", "dim_age_curve", "r2", "Curve R2"),
+            ],
+            "Fitted peak age by position",
+            seed="p5-table",
+        ),
+    ]
+
+    p6 = [
+        _card(24, 16, 300, 108, "_Measures", "Peer Similarity Score", seed="p6-sim"),
+        _card(340, 16, 300, 108, "_Measures", "Peer Fair Value Gap EUR", seed="p6-gap"),
+        _card(656, 16, 300, 108, "_Measures", "Undervaluation Index", seed="p6-idx"),
+        _slicer(972, 16, 284, 108, "dim_player", "position", "Position", seed="p6-pos"),
+        _table(
+            24,
+            140,
+            760,
+            560,
+            [
+                ("col", "fact_player_similarity", "target_name", "Target"),
+                ("col", "fact_player_similarity", "similar_name", "Replacement"),
+                ("col", "fact_player_similarity", "rank", "Rank"),
+                ("col", "fact_player_similarity", "similarity_score", "Similarity"),
+                ("col", "fact_player_similarity", "market_value_gap_eur", "Cheaper by"),
+                ("col", "fact_player_similarity", "fair_value_gap_eur", "Fair-value gap"),
+            ],
+            "Replacement finder",
+            seed="p6-table",
+            sort_idx=3,
+        ),
+        _scatter(
+            800,
+            140,
+            456,
+            560,
+            "fact_player_similarity",
+            "similarity_score",
+            "fact_player_similarity",
+            "fair_value_gap_eur",
+            "Similarity vs fair-value gap",
+            seed="p6-scatter",
+            x_kind="col",
+            y_kind="col",
+        ),
+    ]
+
+    p7 = [
+        _card(24, 16, 300, 108, "_Measures", "Transfer ROI %", seed="p7-roi"),
+        _card(340, 16, 300, 108, "_Measures", "Transfer ROI 24m %", seed="p7-roi24"),
+        _card(656, 16, 300, 108, "_Measures", "Paid Transfer Fee EUR", seed="p7-fee"),
+        _slicer(972, 16, 284, 108, "dim_league_tier", "tier_group", "Tier group", seed="p7-tier"),
+        _bar(
+            24,
+            140,
+            620,
+            560,
+            "dim_league_tier",
+            "league_name",
+            [("_Measures", "Transfer ROI %")],
+            "Transfer ROI by league",
+            seed="p7-bar",
+        ),
+        _table(
+            660,
+            140,
+            596,
+            560,
+            [
+                ("col", "dim_club", "name", "Buying Club"),
+                ("col", "dim_league_tier", "league_name", "League"),
+                ("meas", "_Measures", "Paid Transfer Fee EUR", "Fees"),
+                ("meas", "_Measures", "Transfer ROI %", "ROI 12m"),
+                ("meas", "_Measures", "Transfer Surplus EUR", "Surplus"),
+            ],
+            "Club × league arbitrage",
+            seed="p7-table",
+            sort_idx=3,
+        ),
+    ]
+
+    p8 = [
+        _card(24, 16, 240, 108, "_Measures", "Model R2 Log", seed="p8-r2"),
+        _card(276, 16, 240, 108, "_Measures", "Direct Lake Fallbacks", seed="p8-fb"),
+        _card(528, 16, 240, 108, "_Measures", "BPA Warnings", seed="p8-bpa"),
+        _card(780, 16, 230, 108, "_Measures", "VertiPaq Size MB", seed="p8-vp"),
+        _card(1022, 16, 234, 108, "_Measures", "BPA Errors", seed="p8-err"),
+        _bar(
+            24,
+            140,
+            620,
+            280,
+            "fact_model_diagnostics",
+            "model_name",
+            [("_Measures", "Model R2 Log")],
+            "Model comparison (log R2)",
+            seed="p8-models",
+        ),
+        _table(
+            660,
+            140,
+            596,
+            280,
+            [
+                ("col", "gold_model_diagnostics", "model_name", "Model"),
+                ("col", "gold_model_diagnostics", "group_type", "Group"),
+                ("col", "gold_model_diagnostics", "group_value", "Value"),
+                ("col", "gold_model_diagnostics", "mae_eur", "MAE"),
+                ("col", "gold_model_diagnostics", "calibration_slope", "Slope"),
+            ],
+            "Residuals by position / age / league",
+            seed="p8-resid",
+        ),
+        _table(
+            24,
+            440,
+            1232,
+            260,
+            [
+                ("col", "gold_model_health", "checked_at", "Checked"),
+                ("col", "gold_model_health", "bpa_errors", "BPA errors"),
+                ("col", "gold_model_health", "bpa_warnings", "BPA warnings"),
+                ("col", "gold_model_health", "direct_lake_fallback_tables", "Fallbacks"),
+                ("col", "gold_model_health", "vertipaq_total_size_bytes", "VertiPaq bytes"),
+                ("col", "gold_model_health", "status", "Status"),
+            ],
+            "Direct Lake / BPA / VertiPaq health",
+            seed="p8-health",
+        ),
+    ]
+
+    pages = [
+        _section(0, SHOWCASE_REPORT_PAGES[0], p1, test_filter),
+        _section(1, SHOWCASE_REPORT_PAGES[1], p2, test_filter),
+        _section(2, SHOWCASE_REPORT_PAGES[2], p3, test_filter),
+        _section(3, SHOWCASE_REPORT_PAGES[3], p4, []),
+        _section(4, SHOWCASE_REPORT_PAGES[4], p5, []),
+        _section(5, SHOWCASE_REPORT_PAGES[5], p6, []),
+        _section(6, SHOWCASE_REPORT_PAGES[6], p7, []),
+        _section(7, SHOWCASE_REPORT_PAGES[7], p8, []),
+    ]
+    report = {
+        "config": json.dumps(
+            {
+                "version": "5.55",
+                "themeCollection": {"baseTheme": {"name": "CY24SU06", "version": "5.55", "type": 2}},
+                "activeSectionIndex": 0,
+                "defaultDrillFilterOtherVisuals": True,
+            }
+        ),
+        "layoutOptimization": 0,
+        "resourcePackages": [
+            {
+                "resourcePackage": {
+                    "disabled": False,
+                    "items": [{"name": "CY24SU06", "path": "BaseThemes/CY24SU06.json", "type": 202}],
+                    "name": "SharedResources",
+                    "type": 2,
+                }
+            }
+        ],
+        "sections": pages,
+    }
+    validate_report_json(report)
+    return report
+
+
+def validate_report_json(report: dict[str, Any]) -> None:
+    sections = report.get("sections") or []
+    if len(sections) != 8:
+        raise AssertionError(f"expected 8 pages, got {len(sections)}")
+    names = [s.get("displayName") for s in sections]
+    if names != list(SHOWCASE_REPORT_PAGES):
+        raise AssertionError(f"unexpected page names: {names}")
+    allowed = {"card", "tableEx", "clusteredBarChart", "lineChart", "scatterChart", "slicer"}
+    for section in sections:
+        for visual in section.get("visualContainers") or []:
+            cfg = json.loads(visual["config"])
+            json.loads(visual.get("filters") or "[]")
+            sv = cfg.get("singleVisual") or {}
+            vtype = sv.get("visualType")
+            if vtype not in allowed:
+                raise AssertionError(f"unsupported visualType {vtype} on {section['displayName']}")
+            props = sv.get("columnProperties")
+            if props:
+                refs = {p["queryRef"] for plist in sv.get("projections", {}).values() for p in plist}
+                extra = set(props) - refs
+                if extra:
+                    raise AssertionError(f"columnProperties not keyed by queryRef: {extra}")

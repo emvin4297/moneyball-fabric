@@ -143,6 +143,90 @@ table _Measures
 		displayFolder: Valuation
 		lineageTag: d0000000-0000-4000-8000-000000000213
 
+	measure 'YoY Valuation Growth' = ```
+			AVERAGEX ( VALUES ( fact_player_valuation_history[player_id] ), CALCULATE ( AVERAGE ( fact_player_valuation_history[yoy_growth_pct] ) ) )
+			```
+		formatString: 0.0%
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000214
+
+	measure 'Transfer ROI %' = ```
+			AVERAGE ( fact_transfers_roi[roi_12m_pct] )
+			```
+		formatString: 0.0%
+		displayFolder: Transfers
+		lineageTag: d0000000-0000-4000-8000-000000000215
+
+	measure 'Transfer ROI 24m %' = ```
+			AVERAGE ( fact_transfers_roi[roi_24m_pct] )
+			```
+		formatString: 0.0%
+		displayFolder: Transfers
+		lineageTag: d0000000-0000-4000-8000-000000000216
+
+	measure 'Undervaluation Index' = ```
+			DIVIDE ( [Undervalued Score] - MINX ( ALLSELECTED ( fact_player_fair_value ), [Undervalued Score] ), MAXX ( ALLSELECTED ( fact_player_fair_value ), [Undervalued Score] ) - MINX ( ALLSELECTED ( fact_player_fair_value ), [Undervalued Score] ) )
+			```
+		formatString: 0.00
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000217
+
+	measure 'Age-Adjusted Fair Value' = ```
+			AVERAGE ( fact_player_fair_value[age_adjusted_fair_value_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000218
+
+	measure 'Dynamic Top-N Rank' = ```
+			RANKX ( ALLSELECTED ( dim_player[player_id] ), [Undervalued Score],, DESC, DENSE )
+			```
+		formatString: #,0
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000219
+
+	measure 'Peer Similarity Score' = ```
+			AVERAGE ( fact_player_similarity[similarity_score] )
+			```
+		formatString: 0.000
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000220
+
+	measure 'Peer Fair Value Gap EUR' = ```
+			AVERAGE ( fact_player_similarity[fair_value_gap_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000221
+
+	measure 'Direct Lake Fallbacks' = ```
+			MIN ( gold_model_health[direct_lake_fallback_tables] )
+			```
+		formatString: #,0
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000222
+
+	measure 'BPA Warnings' = ```
+			MIN ( gold_model_health[bpa_warnings] )
+			```
+		formatString: #,0
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000223
+
+	measure 'BPA Errors' = ```
+			MIN ( gold_model_health[bpa_errors] )
+			```
+		formatString: #,0
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000224
+
+	measure 'VertiPaq Size MB' = ```
+			DIVIDE ( MIN ( gold_model_health[vertipaq_total_size_bytes] ), 1048576 )
+			```
+		formatString: 0.00
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000225
+
 	partition _Measures = calculated
 		mode: import
 		source = ROW ( "Placeholder", 1 )

@@ -37,4 +37,12 @@ def test_measures_tmdl_has_semi_additive_latest_snapshot_and_players_evaluated()
     assert "formatString: #,0" in text
 
     measure_count = text.count("\tmeasure ")
-    assert measure_count == 13
+    assert measure_count == 25
+    for extra in (
+        "YoY Valuation Growth",
+        "Transfer ROI %",
+        "Undervaluation Index",
+        "Age-Adjusted Fair Value",
+        "Dynamic Top-N Rank",
+    ):
+        assert f"measure '{extra}'" in text

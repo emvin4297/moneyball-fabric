@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from collections.abc import Sequence
+
 from moneyball_fabric.config import TOP5_COMPETITION_IDS
 
 
@@ -37,6 +39,7 @@ def aggregate_season_stats(
     appearances: pd.DataFrame,
     games: pd.DataFrame,
     top5_only: bool = True,
+    competition_ids: Sequence[str] | None = None,
 ) -> pd.DataFrame:
     """Aggregate player–season–club–competition performance.
 
@@ -54,9 +57,12 @@ def aggregate_season_stats(
         gms = add_season_from_date(gms, "date", "season")
     gms["season"] = pd.to_numeric(gms["season"], errors="coerce").astype("Int64")
 
-    if top5_only:
-        apps = apps[apps["competition_id"].isin(TOP5_COMPETITION_IDS)]
-        gms = gms[gms["competition_id"].isin(TOP5_COMPETITION_IDS)]
+    scope = tuple(competition_ids) if competition_ids is not None else (
+        TOP5_COMPETITION_IDS if top5_only else None
+    )
+    if scope is not None:
+        apps = apps[apps["competition_id"].isin(scope)]
+        gms = gms[gms["competition_id"].isin(scope)]
 
     games_slim = gms[["game_id", "season", "competition_id"]].drop_duplicates("game_id")
     joined = apps.merge(games_slim, on="game_id", how="inner", suffixes=("", "_game"))

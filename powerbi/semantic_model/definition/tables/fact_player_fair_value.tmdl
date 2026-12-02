@@ -132,6 +132,20 @@ table fact_player_fair_value
 		displayFolder: Model
 		lineageTag: c4000000-0000-4000-8000-000000000119
 
+	column age_adjusted_fair_value_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: age_adjusted_fair_value_eur
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000120
+
+	column is_latest_snapshot
+		dataType: boolean
+		sourceColumn: is_latest_snapshot
+		displayFolder: Model
+		lineageTag: c4000000-0000-4000-8000-000000000121
+
 	partition fact_player_fair_value = entity
 		mode: directLake
 		source

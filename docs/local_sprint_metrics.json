@@ -1,0 +1,375 @@
+{
+  "computed_locally_from": "CC0 dcaribou/transfermarkt-datasets via Cloudflare R2",
+  "landing_dir": "/tmp/moneyball-r2",
+  "run_started_utc": "2026-12-02T21:11:37+00:00",
+  "run_finished_utc": "2026-12-02T21:12:04+00:00",
+  "snapshot_cutoff": "summer-2026-freeze",
+  "bronze_row_counts": {
+    "competitions": 65,
+    "clubs": 796,
+    "players": 50149,
+    "player_valuations": 656301,
+    "transfers": 175165,
+    "appearances": 1894350,
+    "games": 88958,
+    "club_games": 177916
+  },
+  "second_tier_competition_ids_present": [],
+  "second_source": "none_cc0_transfermarkt_only",
+  "silver_top5_row_counts": {
+    "silver_competitions": 5,
+    "silver_clubs": 176,
+    "silver_players": 14639,
+    "silver_player_valuations": 192331,
+    "silver_transfers": 32951,
+    "silver_games": 25241,
+    "silver_appearances": 726823,
+    "silver_player_season_stats": 38555,
+    "silver_competitions_all": 65,
+    "silver_clubs_all": 796,
+    "silver_players_all": 50149,
+    "silver_club_games": 50482
+  },
+  "silver_analytical_row_counts": {
+    "silver_competitions": 21,
+    "silver_clubs": 528,
+    "silver_players": 32562,
+    "silver_player_valuations": 448607,
+    "silver_transfers": 71947,
+    "silver_games": 53915,
+    "silver_appearances": 1434393,
+    "silver_player_season_stats": 83347,
+    "silver_competitions_all": 65,
+    "silver_clubs_all": 796,
+    "silver_players_all": 50149,
+    "silver_club_games": 107830
+  },
+  "gold_extended_row_counts": {
+    "dim_league_tier": 21,
+    "dim_age_curve": 5,
+    "fact_age_curve_point": 125,
+    "fact_player_valuation_history": 448607,
+    "fact_transfers_roi": 12855,
+    "fact_player_career": 78677
+  },
+  "roi_summary": {
+    "n_paid": 12855.0,
+    "n_with_12m": 11157.0,
+    "n_with_24m": 11504.0,
+    "median_roi_12m": 0.25,
+    "median_roi_24m": 0.375
+  },
+  "age_curves": [
+    {
+      "position": "Attack",
+      "n_obs": 122598,
+      "age_coef": 1.0596252532373016,
+      "age_sq_coef": -0.01955117681030468,
+      "intercept": -0.28585981101022506,
+      "r2": 0.08903260252643097,
+      "r2_adj": 0.089017741114506,
+      "peak_age": 27.09875890127528,
+      "formula": "log_mv ~ age + age_sq"
+    },
+    {
+      "position": "Defender",
+      "n_obs": 146406,
+      "age_coef": 1.2359061542600487,
+      "age_sq_coef": -0.022626739525029006,
+      "intercept": -2.888959266861392,
+      "r2": 0.12491171413027224,
+      "r2_adj": 0.12489975961723798,
+      "peak_age": 27.310743399262787,
+      "formula": "log_mv ~ age + age_sq"
+    },
+    {
+      "position": "Goalkeeper",
+      "n_obs": 47918,
+      "age_coef": 1.0826737239717936,
+      "age_sq_coef": -0.018488952810827363,
+      "intercept": -2.326760031684348,
+      "r2": 0.18297482059116266,
+      "r2_adj": 0.18294071748443586,
+      "peak_age": 29.278935779904373,
+      "formula": "log_mv ~ age + age_sq"
+    },
+    {
+      "position": "Midfield",
+      "n_obs": 130282,
+      "age_coef": 1.1666142602975749,
+      "age_sq_coef": -0.021425349008947814,
+      "intercept": -1.7989053515755338,
+      "r2": 0.10993387967396173,
+      "r2_adj": 0.1099202156740795,
+      "peak_age": 27.225093505136478,
+      "formula": "log_mv ~ age + age_sq"
+    },
+    {
+      "position": "Missing",
+      "n_obs": 746,
+      "age_coef": 1.3394924496208485,
+      "age_sq_coef": -0.0239417364435122,
+      "intercept": -5.638351053565032,
+      "r2": 0.34282312058489484,
+      "r2_adj": 0.3410541384061193,
+      "peak_age": 27.9740037398964,
+      "formula": "log_mv ~ age + age_sq"
+    }
+  ],
+  "model_ready_split_rows": {
+    "train": 125331,
+    "validation": 10529,
+    "test": 10861
+  },
+  "model_comparison": [
+    {
+      "model_name": "lightgbm",
+      "split_name": "train",
+      "status": "ok",
+      "n_rows": 125331.0,
+      "r2_log": 0.7076652880640543,
+      "rmse_log": 0.8349562296633205,
+      "mae_eur": 3087113.0141241937,
+      "medae_eur": 729354.716663064
+    },
+    {
+      "model_name": "lightgbm",
+      "split_name": "validation",
+      "status": "ok",
+      "n_rows": 10529.0,
+      "r2_log": 0.6381360782189289,
+      "rmse_log": 0.9480492388265105,
+      "mae_eur": 5352164.957128957,
+      "medae_eur": 1485423.7688380424
+    },
+    {
+      "model_name": "lightgbm",
+      "split_name": "test",
+      "status": "ok",
+      "n_rows": 10861.0,
+      "r2_log": 0.6198585393838674,
+      "rmse_log": 0.9960872420630539,
+      "mae_eur": 5733427.060987419,
+      "medae_eur": 1501339.437347087
+    },
+    {
+      "model_name": "xgboost",
+      "split_name": "train",
+      "status": "ok",
+      "n_rows": 125331.0,
+      "r2_log": 0.7135106055004962,
+      "rmse_log": 0.8265664829312318,
+      "mae_eur": 3043342.4277013354,
+      "medae_eur": 716956.6549556861
+    },
+    {
+      "model_name": "xgboost",
+      "split_name": "validation",
+      "status": "ok",
+      "n_rows": 10529.0,
+      "r2_log": 0.6372083629490619,
+      "rmse_log": 0.9492637240444369,
+      "mae_eur": 5320164.905212345,
+      "medae_eur": 1490370.256403512
+    },
+    {
+      "model_name": "xgboost",
+      "split_name": "test",
+      "status": "ok",
+      "n_rows": 10861.0,
+      "r2_log": 0.6189187784096639,
+      "rmse_log": 0.9973177130804034,
+      "mae_eur": 5705264.845585049,
+      "medae_eur": 1463901.6480273537
+    },
+    {
+      "model_name": "catboost",
+      "split_name": "train",
+      "status": "ok",
+      "n_rows": 125331.0,
+      "r2_log": 0.6818702598402206,
+      "rmse_log": 0.8710150344900288,
+      "mae_eur": 3253583.356930288,
+      "medae_eur": 744949.1415896788
+    },
+    {
+      "model_name": "catboost",
+      "split_name": "validation",
+      "status": "ok",
+      "n_rows": 10529.0,
+      "r2_log": 0.6287548296150496,
+      "rmse_log": 0.9602595993005903,
+      "mae_eur": 5460591.768624754,
+      "medae_eur": 1475621.531790568
+    },
+    {
+      "model_name": "catboost",
+      "split_name": "test",
+      "status": "ok",
+      "n_rows": 10861.0,
+      "r2_log": 0.6106859344099389,
+      "rmse_log": 1.0080331291209028,
+      "mae_eur": 5825282.8938995795,
+      "medae_eur": 1499944.5352716772
+    }
+  ],
+  "best_test_model": "lightgbm",
+  "similarity_rows": 5369,
+  "similarity_mean_score": 0.921925444326326,
+  "dq_n_checks": 22,
+  "dq_n_failed": 1,
+  "league_strength": [
+    {
+      "competition_id": "L1",
+      "league_name": "Bundesliga",
+      "tier_group": "top5_first_tier",
+      "league_strength_index": 0.9263374520938603,
+      "n_valuations": 37049
+    },
+    {
+      "competition_id": "GB1",
+      "league_name": "Premier League",
+      "tier_group": "top5_first_tier",
+      "league_strength_index": 1.0,
+      "n_valuations": 33748
+    },
+    {
+      "competition_id": "ES1",
+      "league_name": "LaLiga",
+      "tier_group": "top5_first_tier",
+      "league_strength_index": 0.9439291178703517,
+      "n_valuations": 37561
+    },
+    {
+      "competition_id": "IT1",
+      "league_name": "Serie A",
+      "tier_group": "top5_first_tier",
+      "league_strength_index": 0.9024222042709372,
+      "n_valuations": 50413
+    },
+    {
+      "competition_id": "FR1",
+      "league_name": "Ligue 1",
+      "tier_group": "top5_first_tier",
+      "league_strength_index": 0.9263374520938603,
+      "n_valuations": 33560
+    },
+    {
+      "competition_id": "NL1",
+      "league_name": "Eredivisie",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8727970793592965,
+      "n_valuations": 29860
+    },
+    {
+      "competition_id": "PO1",
+      "league_name": "Liga Portugal",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8798615588959939,
+      "n_valuations": 30930
+    },
+    {
+      "competition_id": "BE1",
+      "league_name": "Jupiler Pro League",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8920863178488896,
+      "n_valuations": 28471
+    },
+    {
+      "competition_id": "DK1",
+      "league_name": "Superliga",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8456104246510232,
+      "n_valuations": 20721
+    },
+    {
+      "competition_id": "A1",
+      "league_name": "Austrian Bundesliga",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8920863178488896,
+      "n_valuations": 4653
+    },
+    {
+      "competition_id": "SC1",
+      "league_name": "Scottish Premiership",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8456104246510232,
+      "n_valuations": 18096
+    },
+    {
+      "competition_id": "TR1",
+      "league_name": "S\u00fcper Lig",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8798615588959939,
+      "n_valuations": 47666
+    },
+    {
+      "competition_id": "C1",
+      "league_name": "Swiss Super League",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.9113755563384827,
+      "n_valuations": 5399
+    },
+    {
+      "competition_id": "GR1",
+      "league_name": "Super League 1",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.855946311073071,
+      "n_valuations": 33498
+    },
+    {
+      "competition_id": "NO1",
+      "league_name": "Eliteserien",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8648996631406164,
+      "n_valuations": 4354
+    },
+    {
+      "competition_id": "SE1",
+      "league_name": "Allsvenskan",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8798615588959939,
+      "n_valuations": 5171
+    },
+    {
+      "competition_id": "PL1",
+      "league_name": "Ekstraklasa",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8727970793592965,
+      "n_valuations": 6786
+    },
+    {
+      "competition_id": "RO1",
+      "league_name": "Romanian Superliga",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8727970793592965,
+      "n_valuations": 5761
+    },
+    {
+      "competition_id": "TS1",
+      "league_name": "Chance Liga",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8648996631406164,
+      "n_valuations": 5844
+    },
+    {
+      "competition_id": "SER1",
+      "league_name": "Super Liga Srbije",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8798615588959939,
+      "n_valuations": 5203
+    },
+    {
+      "competition_id": "KR1",
+      "league_name": "HNL",
+      "tier_group": "scouting_first_tier",
+      "league_strength_index": 0.8862521579801262,
+      "n_valuations": 3863
+    }
+  ],
+  "backends": [
+    "lightgbm",
+    "xgboost",
+    "catboost"
+  ]
+}

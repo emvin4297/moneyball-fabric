@@ -1,0 +1,51 @@
+table fact_player_career
+	lineageTag: e6000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: e6000000-0000-4000-8000-000000000101
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: e6000000-0000-4000-8000-000000000102
+
+	column minutes
+		dataType: double
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: minutes
+		lineageTag: e6000000-0000-4000-8000-000000000103
+
+	column availability_rate
+		dataType: double
+		formatString: 0.0%
+		summarizeBy: average
+		sourceColumn: availability_rate
+		lineageTag: e6000000-0000-4000-8000-000000000104
+
+	column goal_involvements_per90
+		dataType: double
+		formatString: 0.00
+		summarizeBy: average
+		sourceColumn: goal_involvements_per90
+		lineageTag: e6000000-0000-4000-8000-000000000105
+
+	column career_minutes
+		dataType: double
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: career_minutes
+		lineageTag: e6000000-0000-4000-8000-000000000106
+
+	partition fact_player_career = entity
+		mode: directLake
+		source
+			entityName: fact_player_career
+			schemaName: dbo
+			expressionSource: DatabaseQuery

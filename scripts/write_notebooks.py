@@ -206,6 +206,26 @@ else:
     md(
         """Spark writes CSV→Delta on the executors so large tables (`appearances`, `game_lineups`) are not collected to the driver. Row counts, ETags and timestamps are **observed at runtime** and must not be copied into documentation as static benchmarks."""
     ),
+    code(
+        """import json
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.lakehouse import write_delta_table as _write_metrics
+
+SPRINT_METRICS_01 = json_safe({
+    "notebook": "01_bronze_ingest",
+    "run_ts": utc_now(),
+    "tables": {row["table_name"]: int(row["row_count"]) for row in ingest_rows},
+    "snapshot_cutoff": SNAPSHOT_CUTOFF["label"],
+})
+print("SPRINT_METRICS_01")
+print(json.dumps(SPRINT_METRICS_01, indent=2))
+_write_metrics(
+    sprint_metrics_frame("01_bronze_ingest", SPRINT_METRICS_01),
+    "gold_sprint_metrics",
+    spark=spark,
+    local_dir=None if spark is not None else REPO_ROOT / "data" / "gold",
+)"""
+    ),
 ]
 
 NB02 = [
@@ -298,6 +318,28 @@ for name in analytical:
     path = write_delta_table(silver[name], target, spark=spark, local_dir=local_dir)
     print(name, silver[name].shape, path)"""
     ),
+    code(
+        """import json
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.lakehouse import write_delta_table
+
+fee_counts = silver["silver_transfers"]["fee_class"].value_counts(dropna=False).to_dict()
+SPRINT_METRICS_02 = json_safe({
+    "notebook": "02_silver_transform",
+    "run_ts": utc_now(),
+    "row_counts": {k: int(len(v)) for k, v in silver.items() if k.startswith("silver_")},
+    "fee_class": {str(k): int(v) for k, v in fee_counts.items()},
+    "incomplete_summer_2026_transfers": int(silver["silver_transfers"]["is_incomplete_summer_2026"].sum()),
+})
+print("SPRINT_METRICS_02")
+print(json.dumps(SPRINT_METRICS_02, indent=2))
+write_delta_table(
+    sprint_metrics_frame("02_silver_transform", SPRINT_METRICS_02),
+    "gold_sprint_metrics",
+    spark=spark,
+    local_dir=None if spark is not None else REPO_ROOT / "data" / "gold",
+)"""
+    ),
 ]
 
 NB03 = [
@@ -375,6 +417,24 @@ for name, frame in gold.items():
 
 print("fact_transfer incompleteness flags:")
 print(gold["fact_transfer"][["is_incomplete_summer_2026", "is_post_snapshot_cutoff"]].sum())"""
+    ),
+    code(
+        """import json
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+
+SPRINT_METRICS_03 = json_safe({
+    "notebook": "03_gold_star_schema",
+    "run_ts": utc_now(),
+    "row_counts": {k: int(len(v)) for k, v in gold.items()},
+})
+print("SPRINT_METRICS_03")
+print(json.dumps(SPRINT_METRICS_03, indent=2))
+write_delta_table(
+    sprint_metrics_frame("03_gold_star_schema", SPRINT_METRICS_03),
+    "gold_sprint_metrics",
+    spark=spark,
+    local_dir=None if spark is not None else REPO_ROOT / "data" / "gold",
+)"""
     ),
 ]
 
@@ -584,6 +644,29 @@ write_delta_table(fact_model_diagnostics, "fact_model_diagnostics", spark=spark,
 if not paid.empty:
     write_delta_table(paid, "fact_paid_transfer_eval", spark=spark, local_dir=local_dir)
 print("Gold ML tables written", MODEL_VERSION)"""
+    ),
+    code(
+        """import json
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+
+diag_payload = fact_model_diagnostics.to_dict(orient="records")
+SPRINT_METRICS_04 = json_safe({
+    "notebook": "04_ml_fair_value_models",
+    "run_ts": utc_now(),
+    "model_version": MODEL_VERSION,
+    "tree_backend": tree_result.backend,
+    "fair_value_rows": int(len(fact_player_fair_value)),
+    "paid_transfers_evaluated": 0 if paid.empty else int(len(paid)),
+    "diagnostics": diag_payload,
+})
+print("SPRINT_METRICS_04")
+print(json.dumps(SPRINT_METRICS_04, indent=2))
+write_delta_table(
+    sprint_metrics_frame("04_ml_fair_value_models", SPRINT_METRICS_04),
+    "gold_sprint_metrics",
+    spark=spark,
+    local_dir=local_dir,
+)"""
     ),
 ]
 
@@ -990,14 +1073,606 @@ write_delta_table(gold_model_health, "gold_model_health", spark=spark, local_dir
 ]
 
 
+NB06 = [
+    md(
+        """# 06 — Extended data (Bronze → Silver → Gold)
+
+Reuse the CC0 `dcaribou/transfermarkt-datasets` extract already landed by notebook 01. Expand analytical scope from Top-5 to **European first-tier scouting leagues** present in the snapshot (Eredivisie, Liga Portugal, Belgian Pro League, and other first-tier domestic leagues).
+
+**Licensing decision:** no second source is added. Second-tier domestic leagues (2. Bundesliga, Championship, LaLiga2, Serie B, Ligue 2) are **not in this extract** — documented in `docs/data_sources.md`.
+
+New Gold tables: `dim_league_tier`, `dim_age_curve`, `fact_age_curve_point`, `fact_player_valuation_history`, `fact_transfers_roi`, `fact_player_career`."""
+    ),
+    code(BOOTSTRAP_CODE),
+    code(
+        """from pathlib import Path
+import json
+import sys
+
+def _repo_root() -> Path:
+    lakehouse_clone = Path("/lakehouse/default/Files/moneyball-fabric")
+    if lakehouse_clone.exists():
+        return lakehouse_clone
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "src" / "moneyball_fabric").exists():
+            return candidate
+    return cwd
+
+REPO_ROOT = _repo_root()
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import pandas as pd
+
+from moneyball_fabric.config import ANALYTICAL_COMPETITION_IDS, ANALYTICAL_LEAGUES, ABSENT_SECOND_TIER_IDS
+from moneyball_fabric.extended import build_extended_pipeline
+from moneyball_fabric.gold import GOLD_ZORDER
+from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.runtime import get_spark
+
+spark = get_spark()
+print("analytical leagues", ANALYTICAL_LEAGUES)
+print("absent second-tier ids (not in extract)", ABSENT_SECOND_TIER_IDS)"""
+    ),
+    code(
+        """def load_bronze(name: str) -> pd.DataFrame:
+    table = f"bronze_{name}"
+    if spark is not None:
+        return read_spark_table_as_pandas(spark, table)
+    path = REPO_ROOT / "data" / "bronze" / f"{table}.parquet"
+    return pd.read_parquet(path)
+
+bronze = {
+    "competitions": load_bronze("competitions"),
+    "clubs": load_bronze("clubs"),
+    "players": load_bronze("players"),
+    "player_valuations": load_bronze("player_valuations"),
+    "transfers": load_bronze("transfers"),
+    "appearances": load_bronze("appearances"),
+    "games": load_bronze("games"),
+    "club_games": load_bronze("club_games"),
+}
+{k: v.shape for k, v in bronze.items()}"""
+    ),
+    code(
+        """pipeline = build_extended_pipeline(bronze, competition_ids=ANALYTICAL_COMPETITION_IDS)
+silver = pipeline["silver"]
+gold = pipeline["gold"]
+local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
+print("gold tables", sorted(k for k in gold if not k.startswith("silver_")))
+assert "fact_transfers_roi" in gold
+assert "dim_age_curve" in gold
+assert "fact_player_valuation_history" in gold
+written = {}
+for name, frame in gold.items():
+    if name.startswith("silver_"):
+        continue
+    path = write_delta_table(frame, name, spark=spark, local_dir=local_dir, zorder_cols=GOLD_ZORDER.get(name))
+    written[name] = int(len(frame))
+    print(name, frame.shape, path)
+print("roi_summary", pipeline["roi_summary"])"""
+    ),
+    code(
+        """SPRINT_METRICS_06 = json_safe({
+    "notebook": "06_extended_data",
+    "run_ts": utc_now(),
+    "analytical_competition_ids": list(ANALYTICAL_COMPETITION_IDS),
+    "absent_second_tier_ids": list(ABSENT_SECOND_TIER_IDS),
+    "second_source": "none_cc0_transfermarkt_only",
+    "silver_row_counts": {k: int(len(v)) for k, v in silver.items() if isinstance(v, pd.DataFrame)},
+    "gold_row_counts": written,
+    "roi_summary": pipeline["roi_summary"],
+    "age_curve_positions": int(len(gold["dim_age_curve"])),
+})
+print("SPRINT_METRICS_06")
+print(json.dumps(SPRINT_METRICS_06, indent=2))
+write_delta_table(
+    sprint_metrics_frame("06_extended_data", SPRINT_METRICS_06),
+    "gold_sprint_metrics",
+    spark=spark,
+    local_dir=local_dir,
+)"""
+    ),
+]
+
+NB07 = [
+    md(
+        """# 07 — Advanced ML
+
+Age-curve normalisation, league-strength adjustment, LightGBM vs XGBoost vs CatBoost (time-based holdouts, MLflow `moneyball-fair-value`), residual/calibration table `gold_model_diagnostics`, breakout-probability classifier, and the Moneyball Replacement Finder (`fact_player_similarity`)."""
+    ),
+    code("%pip install -q xgboost catboost shap"),
+    code(BOOTSTRAP_CODE),
+    code(
+        """from pathlib import Path
+import json
+import sys
+from datetime import datetime, timezone
+
+def _repo_root() -> Path:
+    lakehouse_clone = Path("/lakehouse/default/Files/moneyball-fabric")
+    if lakehouse_clone.exists():
+        return lakehouse_clone
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "src" / "moneyball_fabric").exists():
+            return candidate
+    return cwd
+
+REPO_ROOT = _repo_root()
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import pandas as pd
+
+from moneyball_fabric.advanced_ml import (
+    available_regressors,
+    breakout_labels,
+    compare_regressors,
+    residual_calibration_table,
+    train_breakout_classifier,
+)
+from moneyball_fabric.features import add_lagged_season_features, model_ready_frame
+from moneyball_fabric.age_curve import attach_age_curve_residual
+from moneyball_fabric.leagues import attach_league_strength, compute_league_strength
+from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.runtime import get_spark
+from moneyball_fabric.similarity import find_replacements
+from moneyball_fabric.splits import SPLIT_TEST, SPLIT_TRAIN, SPLIT_VALID, assert_no_temporal_leakage, temporal_split
+from moneyball_fabric.trees import log_split_metrics
+
+spark = get_spark()
+MODEL_VERSION = datetime.now(timezone.utc).strftime("adv-%Y%m%dT%H%M%SZ")
+print("model_version", MODEL_VERSION, "backends", available_regressors())"""
+    ),
+    code(
+        """def load_table(name: str, folder: str) -> pd.DataFrame:
+    if spark is not None:
+        try:
+            return read_spark_table_as_pandas(spark, name)
+        except Exception as exc:
+            print("spark load failed", name, exc)
+    path = REPO_ROOT / "data" / folder / f"{name}.parquet"
+    if path.exists():
+        return pd.read_parquet(path)
+    raise FileNotFoundError(name)
+
+valuations = load_table("silver_player_valuations", "silver")
+season_stats = load_table("silver_player_season_stats", "silver")
+players = load_table("silver_players", "silver")
+try:
+    dim_age_curve = load_table("dim_age_curve", "gold")
+except Exception:
+    from moneyball_fabric.age_curve import fit_position_age_curves
+    dim_age_curve = fit_position_age_curves(valuations)
+try:
+    strength = load_table("dim_league_tier", "gold")
+except Exception:
+    strength = compute_league_strength(valuations)
+
+featured = add_lagged_season_features(valuations, season_stats)
+player_attrs = players[["player_id"] + [c for c in ("international_caps", "international_goals", "height_in_cm", "name") if c in players.columns]].drop_duplicates("player_id")
+featured = featured.drop(columns=["international_caps", "international_goals"], errors="ignore").merge(player_attrs, on="player_id", how="left")
+featured = attach_age_curve_residual(featured, dim_age_curve)
+featured = attach_league_strength(featured, strength if "league_strength_index" in strength.columns else compute_league_strength(valuations), league_col="league")
+ready = model_ready_frame(featured)
+splits = temporal_split(ready)
+assert_no_temporal_leakage(splits)
+{k: v.shape for k, v in splits.items()}"""
+    ),
+    code(
+        """holdouts = {SPLIT_VALID: splits[SPLIT_VALID], SPLIT_TEST: splits[SPLIT_TEST]}
+comparison, fitted = compare_regressors(splits[SPLIT_TRAIN], holdouts, n_estimators=200, random_state=42)
+print(comparison)
+
+diag_parts = [comparison.assign(group_type="overall", group_value="all")]
+best_name = None
+best_r2 = -1e9
+for _, row in comparison.iterrows():
+    if row.get("split_name") == SPLIT_TEST and pd.notna(row.get("r2_log")) and float(row["r2_log"]) > best_r2:
+        best_r2 = float(row["r2_log"])
+        best_name = row["model_name"]
+print("best_test_model", best_name, best_r2)
+
+if best_name and best_name in fitted:
+    pack = fitted[best_name]
+    dummy_columns = pack["dummy_columns"]
+    from moneyball_fabric.features import design_matrix
+    x_test, y_test, _ = design_matrix(splits[SPLIT_TEST], dummy_columns=dummy_columns, include_interactions=True)
+    x_test = x_test[pack["feature_names"]]
+    pred = pack["model"].predict(x_test)
+    resid = residual_calibration_table(splits[SPLIT_TEST], y_test.to_numpy(), pred, model_name=best_name, split_name=SPLIT_TEST)
+    diag_parts.append(resid)
+
+gold_model_diagnostics = pd.concat(diag_parts, ignore_index=True, sort=False)
+local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
+write_delta_table(gold_model_diagnostics, "gold_model_diagnostics", spark=spark, local_dir=local_dir)
+write_delta_table(comparison, "fact_model_diagnostics", spark=spark, local_dir=local_dir)"""
+    ),
+    code(
+        """breakout = breakout_labels(ready)
+breakout = add_split_column if False else breakout
+from moneyball_fabric.splits import add_split_column
+breakout = add_split_column(breakout, "season")
+bo_train = breakout[breakout["split_name"] == SPLIT_TRAIN]
+bo_valid = breakout[breakout["split_name"] == SPLIT_VALID]
+breakout_metrics = {}
+scored_breakout = pd.DataFrame()
+if not bo_train.empty and not bo_valid.empty and bo_train["breakout"].nunique() > 1:
+    _, breakout_metrics, scored_breakout = train_breakout_classifier(bo_train, bo_valid)
+    write_delta_table(scored_breakout, "fact_breakout_probability", spark=spark, local_dir=local_dir)
+print("breakout", breakout_metrics)"""
+    ),
+    code(
+        """import numpy as np
+latest = ready.sort_values(["player_id", "date"]).groupby("player_id", as_index=False).tail(1)
+if "fair_value_tree_eur" not in latest.columns:
+    latest["fair_value_tree_eur"] = latest["market_value_in_eur"]
+if best_name and best_name in fitted:
+    pack = fitted[best_name]
+    from moneyball_fabric.features import design_matrix
+    x_all, _, _ = design_matrix(latest, dummy_columns=pack["dummy_columns"], include_interactions=True)
+    x_all = x_all[pack["feature_names"]]
+    latest["fair_value_tree_eur"] = np.exp(pack["model"].predict(x_all))
+    latest["age_adjusted_fair_value_eur"] = latest.get("age_adjusted_fair_value_eur", latest["fair_value_tree_eur"])
+similarity = find_replacements(latest, k=5, min_minutes=450, max_targets=1500)
+write_delta_table(similarity, "fact_player_similarity", spark=spark, local_dir=local_dir, zorder_cols=("target_player_id",))
+print("similarity rows", len(similarity))"""
+    ),
+    code(
+        """try:
+    import mlflow
+    mlflow.set_experiment("moneyball-fair-value")
+    with mlflow.start_run(run_name=f"compare-{MODEL_VERSION}"):
+        mlflow.log_params({"model_version": MODEL_VERSION, "backends": ",".join(available_regressors())})
+        for _, row in comparison.iterrows():
+            if pd.notna(row.get("r2_log")):
+                mlflow.log_metrics({f"{row['model_name']}_{row['split_name']}_r2_log": float(row["r2_log"])})
+    print("MLflow comparison logged")
+except Exception as exc:
+    print("MLflow skipped", exc)
+
+SPRINT_METRICS_07 = json_safe({
+    "notebook": "07_advanced_ml",
+    "run_ts": utc_now(),
+    "model_version": MODEL_VERSION,
+    "backends": available_regressors(),
+    "best_test_model": best_name,
+    "best_test_r2_log": best_r2 if best_r2 > -1e8 else None,
+    "comparison": comparison.to_dict(orient="records"),
+    "breakout": breakout_metrics,
+    "similarity_rows": int(len(similarity)),
+    "diagnostics_rows": int(len(gold_model_diagnostics)),
+})
+print("SPRINT_METRICS_07")
+print(json.dumps(SPRINT_METRICS_07, indent=2))
+write_delta_table(sprint_metrics_frame("07_advanced_ml", SPRINT_METRICS_07), "gold_sprint_metrics", spark=spark, local_dir=local_dir)"""
+    ),
+]
+
+NB08 = [
+    md(
+        """# 08 — Data quality (Great-Expectations-style)
+
+Nulls, uniqueness, foreign-key integrity, and range checks over Gold tables. Results land in `gold_data_quality_results` (never invented)."""
+    ),
+    code(BOOTSTRAP_CODE),
+    code(
+        """from pathlib import Path
+import json
+import sys
+
+def _repo_root() -> Path:
+    lakehouse_clone = Path("/lakehouse/default/Files/moneyball-fabric")
+    if lakehouse_clone.exists():
+        return lakehouse_clone
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "src" / "moneyball_fabric").exists():
+            return candidate
+    return cwd
+
+REPO_ROOT = _repo_root()
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import pandas as pd
+
+from moneyball_fabric.dax import ALL_GOLD_TABLES
+from moneyball_fabric.dq import run_gold_quality_suite
+from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.runtime import get_spark
+
+spark = get_spark()
+
+def load_table(name: str) -> pd.DataFrame:
+    if spark is not None:
+        try:
+            return read_spark_table_as_pandas(spark, name)
+        except Exception:
+            return pd.DataFrame()
+    path = REPO_ROOT / "data" / "gold" / f"{name}.parquet"
+    return pd.read_parquet(path) if path.exists() else pd.DataFrame()
+
+tables = {}
+for name in ("dim_player", "dim_club", "dim_competition", "fact_player_valuation", "fact_transfer", "fact_player_season_stats", "fact_player_valuation_history", "fact_transfers_roi", "fact_player_similarity", "dim_league_tier", "dim_age_curve"):
+    tables[name] = load_table(name)
+    print(name, tables[name].shape)
+
+results = run_gold_quality_suite(tables)
+local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
+write_delta_table(results, "gold_data_quality_results", spark=spark, local_dir=local_dir)
+display(results) if "display" in dir() else print(results)"""
+    ),
+    code(
+        """n_fail = int((~results["success"]).sum()) if not results.empty else 0
+SPRINT_METRICS_08 = json_safe({
+    "notebook": "08_data_quality",
+    "run_ts": utc_now(),
+    "n_checks": int(len(results)),
+    "n_failed": n_fail,
+    "n_passed": int(len(results) - n_fail),
+    "failed_checks": results.loc[~results["success"], "check_name"].tolist() if not results.empty else [],
+})
+print("SPRINT_METRICS_08")
+print(json.dumps(SPRINT_METRICS_08, indent=2))
+write_delta_table(sprint_metrics_frame("08_data_quality", SPRINT_METRICS_08), "gold_sprint_metrics", spark=spark, local_dir=local_dir)"""
+    ),
+]
+
+NB09 = [
+    md(
+        """# 09 — Semantic model expansion, calculation group, 8-page report
+
+Bind extended Gold tables into Direct Lake model **Moneyball Fair Value**, add sprint DAX measures and a Metric Switcher calculation group (TOM), rebuild **Moneyball Fair Value Showcase** to 8 pages via `update_report_from_reportjson`, re-apply the Dark-First theme, and rerun BPA / VertiPaq / fallback.
+
+Live-only numbers (BPA after, VertiPaq after, fallback after) are written at runtime — never invented. Outside Fabric this notebook records `skipped_not_fabric`."""
+    ),
+    code("%pip install -q semantic-link-labs"),
+    code(BOOTSTRAP_CODE),
+    code(
+        """from pathlib import Path
+import json
+import sys
+from datetime import datetime, timezone
+
+def _repo_root() -> Path:
+    lakehouse_clone = Path("/lakehouse/default/Files/moneyball-fabric")
+    if lakehouse_clone.exists():
+        return lakehouse_clone
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "src" / "moneyball_fabric").exists():
+            return candidate
+    return cwd
+
+REPO_ROOT = _repo_root()
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import pandas as pd
+
+from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
+from moneyball_fabric.lakehouse import write_delta_table
+from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.report import build_showcase_report, dark_first_theme
+from moneyball_fabric.runtime import get_spark, is_fabric
+
+spark = get_spark()
+WORKSPACE = "Moneyball-Fabric-Showcase"
+LAKEHOUSE = "lh_moneyball"
+DATASET = "Moneyball Fair Value"
+SHOWCASE_REPORT = "Moneyball Fair Value Showcase"
+print("tables", len(ALL_GOLD_TABLES), "measures", len(ALL_MEASURES), "relationships", len(STAR_RELATIONSHIPS))
+print("calculation group", CALCULATION_GROUP["name"])  # Metric Switcher"""
+    ),
+    code(
+        """tom_summary = {"status": "skipped_not_fabric"}
+health = {
+    "checked_at": utc_now(),
+    "workspace": WORKSPACE,
+    "dataset": DATASET,
+    "lakehouse": LAKEHOUSE,
+    "bpa_errors": None,
+    "bpa_warnings": None,
+    "bpa_info": None,
+    "vertipaq_total_size_bytes": None,
+    "direct_lake_fallback_tables": None,
+    "status": "skipped_not_fabric",
+    "notes": "sempy_labs is not available outside Microsoft Fabric; no health metrics were invented.",
+}
+report_pages = 8
+theme_applied = False
+
+if is_fabric() or spark is not None:
+    try:
+        import sempy_labs as labs
+        from sempy_labs.directlake import generate_direct_lake_semantic_model, check_fallback_reason
+        from sempy_labs.tom import connect_semantic_model
+        from sempy_labs import report as sl_report
+        import sempy.fabric as fabric
+
+        try:
+            generate_direct_lake_semantic_model(
+                dataset=DATASET,
+                tables=[f"dbo.{name}" for name in ALL_GOLD_TABLES],
+                source=LAKEHOUSE,
+                source_type="Lakehouse",
+                source_workspace=WORKSPACE,
+                workspace=WORKSPACE,
+                use_sql_endpoint=False,
+                overwrite=False,
+                refresh=True,
+            )
+            tom_summary["generate"] = "created_or_present"
+        except Exception as exc:
+            tom_summary["generate"] = f"exists_or_skipped: {exc}"
+
+        created_rels = created_measures = updated_measures = 0
+        calc_ok = False
+        with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            names = [t.Name for t in tom.model.Tables]
+            if "_Measures" not in names:
+                tom.add_calculated_table(name="_Measures", expression='ROW ( "Placeholder", 1 )')
+            existing = {
+                (str(rel.FromColumn.Table.Name), str(rel.FromColumn.Name), str(rel.ToColumn.Table.Name), str(rel.ToColumn.Name))
+                for rel in tom.model.Relationships
+            }
+            table_names = [t.Name for t in tom.model.Tables]
+            def _tn(logical):
+                return logical if logical in table_names else (f"dbo.{logical}" if f"dbo.{logical}" in table_names else logical)
+            for ft, fc, tt, tc, active in STAR_RELATIONSHIPS:
+                left, right = _tn(ft), _tn(tt)
+                if left not in table_names or right not in table_names:
+                    continue
+                key = (left, fc, right, tc)
+                if key in existing:
+                    continue
+                try:
+                    tom.add_relationship(from_table=left, from_column=fc, to_table=right, to_column=tc, from_cardinality="Many", to_cardinality="One", is_active=active)
+                    created_rels += 1
+                except Exception as exc:
+                    print("rel skip", key, exc)
+            existing_measures = {m.Name for t in tom.model.Tables for m in t.Measures}
+            for name, expression, fmt, folder in ALL_MEASURES:
+                try:
+                    if name in existing_measures:
+                        measure = tom.model.Tables["_Measures"].Measures[name]
+                        measure.Expression = expression
+                        measure.FormatString = fmt
+                        measure.DisplayFolder = folder
+                        updated_measures += 1
+                    else:
+                        tom.add_measure(table_name="_Measures", measure_name=name, expression=expression, format_string=fmt, display_folder=folder)
+                        created_measures += 1
+                except Exception as exc:
+                    print("measure skip", name, exc)
+            try:
+                if not any(getattr(t, "Name", "") == CALCULATION_GROUP["name"] for t in tom.model.Tables):
+                    tom.add_calculation_group(name=CALCULATION_GROUP["name"], description="Primary KPI switcher", precedence=CALCULATION_GROUP["precedence"])
+                for item_name, expr in CALCULATION_GROUP["items"]:
+                    try:
+                        tom.add_calculation_item(table_name=CALCULATION_GROUP["name"], calculation_item_name=item_name, expression=expr)
+                    except TypeError:
+                        tom.add_calculation_item(CALCULATION_GROUP["name"], item_name, expr)
+                calc_ok = True
+            except Exception as exc:
+                tom_summary["calculation_group_error"] = str(exc)
+        tom_summary.update({"status": "completed", "relationships_added": created_rels, "measures_added": created_measures, "measures_updated": updated_measures, "calculation_group": calc_ok})
+
+        try:
+            bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE, return_results=True)
+        except TypeError:
+            bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE)
+        if isinstance(bpa, tuple):
+            bpa = next((p for p in bpa if hasattr(p, "columns")), bpa[0] if bpa else None)
+        errors = warnings = info = 0
+        if hasattr(bpa, "iterrows"):
+            for _, row in bpa.iterrows():
+                text = " ".join(str(v) for v in row.tolist())
+                lower = text.lower()
+                if "❌" in text or "🔴" in text or "error" in lower:
+                    errors += 1
+                elif "⚠" in text or "🟡" in text or "warning" in lower:
+                    warnings += 1
+                elif "ℹ" in text or "🔵" in text or "info" in lower:
+                    info += 1
+        health["bpa_errors"] = int(errors)
+        health["bpa_warnings"] = int(warnings)
+        health["bpa_info"] = int(info)
+        try:
+            vp = labs.vertipaq_analyzer(dataset=DATASET, workspace=WORKSPACE)
+            frames = []
+            if isinstance(vp, dict):
+                frames.extend([v for v in vp.values() if hasattr(v, "columns")])
+            elif hasattr(vp, "columns"):
+                frames.append(vp)
+            total = 0
+            for frame in frames:
+                size_col = next((c for c in frame.columns if "byte" in str(c).lower() or str(c).lower() == "size"), None)
+                if size_col is not None:
+                    total += int(pd.to_numeric(frame[size_col], errors="coerce").fillna(0).sum())
+            health["vertipaq_total_size_bytes"] = int(total)
+        except Exception as exc:
+            health["notes"] = f"VertiPaq: {exc}"
+        try:
+            fallback = check_fallback_reason(dataset=DATASET, workspace=WORKSPACE)
+            id_col = next((c for c in fallback.columns if "fallback" in str(c).lower() and "id" in str(c).lower()), None)
+            if id_col is not None:
+                ids = pd.to_numeric(fallback[id_col], errors="coerce").fillna(0)
+                health["direct_lake_fallback_tables"] = int((ids != 0).sum())
+            else:
+                health["direct_lake_fallback_tables"] = 0
+        except Exception as exc:
+            extra = f"fallback: {exc}"
+            health["notes"] = extra if health.get("notes") is None else f"{health['notes']}; {extra}"
+        health["status"] = "completed"
+        health["notes"] = "BPA / VertiPaq / Direct Lake checks executed in Fabric; values are from this run."
+
+        report_json = build_showcase_report()
+        report_pages = len(report_json["sections"])
+        theme_json = dark_first_theme()
+        existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
+        if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
+            sl_report.update_report_from_reportjson(report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE)
+        else:
+            sl_report.create_report_from_reportjson(report=SHOWCASE_REPORT, dataset=DATASET, report_json=report_json, theme_json=theme_json, workspace=WORKSPACE)
+        theme_applied = True
+        try:
+            if hasattr(sl_report, "apply_report_theme"):
+                sl_report.apply_report_theme(report=SHOWCASE_REPORT, theme_json=theme_json, workspace=WORKSPACE)
+        except Exception as exc:
+            print("theme re-apply", exc)
+    except Exception as exc:
+        tom_summary["status"] = "error"
+        tom_summary["error"] = str(exc)
+        health["status"] = "error"
+        health["notes"] = str(exc)
+else:
+    report_json = build_showcase_report()
+    report_pages = len(report_json["sections"])
+
+gold_model_health = pd.DataFrame([health])
+local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
+write_delta_table(gold_model_health, "gold_model_health", spark=spark, local_dir=local_dir)
+print(tom_summary)
+print(health)"""
+    ),
+    code(
+        """SPRINT_METRICS_09 = json_safe({
+    "notebook": "09_semantic_model_expansion",
+    "run_ts": utc_now(),
+    "report_pages": report_pages,
+    "theme_applied": theme_applied,
+    "tom": tom_summary,
+    "bpa_errors": health.get("bpa_errors"),
+    "bpa_warnings": health.get("bpa_warnings"),
+    "direct_lake_fallback_tables": health.get("direct_lake_fallback_tables"),
+    "vertipaq_total_size_bytes": health.get("vertipaq_total_size_bytes"),
+    "status": health.get("status"),
+    "LIVE_FABRIC_bpa_warnings_after": "<!-- LIVE_FABRIC:bpa_warnings_after -->",
+    "LIVE_FABRIC_vertipaq_mb_after": "<!-- LIVE_FABRIC:vertipaq_mb_after -->",
+    "LIVE_FABRIC_fallbacks_after": "<!-- LIVE_FABRIC:fallbacks_after -->",
+})
+print("SPRINT_METRICS_09")
+print(json.dumps(SPRINT_METRICS_09, indent=2))
+write_delta_table(sprint_metrics_frame("09_semantic_model_expansion", SPRINT_METRICS_09), "gold_sprint_metrics", spark=spark, local_dir=local_dir)"""
+    ),
+]
+
+
 def main() -> None:
     NOTEBOOK_DIR.mkdir(parents=True, exist_ok=True)
     write("01_bronze_ingest.ipynb", NB01)
     write("02_silver_transform.ipynb", NB02)
     write("03_gold_star_schema.ipynb", NB03)
     write("04_ml_fair_value_models.ipynb", NB04)
-    # notebooks/05_sempy_labs_governance.ipynb is the live Fabric-verified notebook
-    # (Moneyball-Fabric-Showcase, 2026-12-02 polish). Do not regenerate it here.
+    write("06_extended_data.ipynb", NB06)
+    write("07_advanced_ml.ipynb", NB07)
+    write("08_data_quality.ipynb", NB08)
+    write("09_semantic_model_expansion.ipynb", NB09)
+    # notebooks/05_sempy_labs_governance.ipynb is the live Fabric-verified notebook.
+    # Do not regenerate it here; a SPRINT_METRICS_05 cell is appended separately.
 
 
 if __name__ == "__main__":

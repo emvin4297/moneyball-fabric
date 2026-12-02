@@ -1,0 +1,53 @@
+table gold_data_quality_results
+	lineageTag: e9000000-0000-4000-8000-000000000001
+
+	column check_name
+		dataType: string
+		sourceColumn: check_name
+		lineageTag: e9000000-0000-4000-8000-000000000101
+
+	column table_name
+		dataType: string
+		sourceColumn: table_name
+		lineageTag: e9000000-0000-4000-8000-000000000102
+
+	column column_name
+		dataType: string
+		sourceColumn: column_name
+		lineageTag: e9000000-0000-4000-8000-000000000103
+
+	column success
+		dataType: boolean
+		sourceColumn: success
+		lineageTag: e9000000-0000-4000-8000-000000000104
+
+	column n_rows
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: n_rows
+		lineageTag: e9000000-0000-4000-8000-000000000105
+
+	column n_failed
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: n_failed
+		lineageTag: e9000000-0000-4000-8000-000000000106
+
+	column message
+		dataType: string
+		sourceColumn: message
+		lineageTag: e9000000-0000-4000-8000-000000000107
+
+	column run_ts
+		dataType: string
+		sourceColumn: run_ts
+		lineageTag: e9000000-0000-4000-8000-000000000108
+
+	partition gold_data_quality_results = entity
+		mode: directLake
+		source
+			entityName: gold_data_quality_results
+			schemaName: dbo
+			expressionSource: DatabaseQuery

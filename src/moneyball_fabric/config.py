@@ -63,6 +63,63 @@ TOP5_LEAGUES: dict[str, str] = {
     "FR1": "Ligue 1",
 }
 
+# European first-tier leagues present in the CC0 extract and used for scouting
+# beyond the Top-5. Second-tier domestic leagues (2. Bundesliga, Championship,
+# LaLiga2, Serie B, Ligue 2) are **not** in this snapshot — see docs/data_sources.md.
+SCOUTING_LEAGUES: dict[str, str] = {
+    "NL1": "Eredivisie",
+    "PO1": "Liga Portugal",
+    "BE1": "Jupiler Pro League",
+    "DK1": "Superliga",
+    "A1": "Austrian Bundesliga",
+    "SC1": "Scottish Premiership",
+    "TR1": "Süper Lig",
+    "C1": "Swiss Super League",
+    "GR1": "Super League 1",
+    "NO1": "Eliteserien",
+    "SE1": "Allsvenskan",
+    "PL1": "Ekstraklasa",
+    "RO1": "Romanian Superliga",
+    "TS1": "Chance Liga",
+    "SER1": "Super Liga Srbije",
+    "KR1": "HNL",
+}
+SCOUTING_COMPETITION_IDS: tuple[str, ...] = tuple(SCOUTING_LEAGUES)
+ANALYTICAL_LEAGUES: dict[str, str] = {**TOP5_LEAGUES, **SCOUTING_LEAGUES}
+ANALYTICAL_COMPETITION_IDS: tuple[str, ...] = tuple(ANALYTICAL_LEAGUES)
+
+# Second-tier IDs commonly used by Transfermarkt but absent from this extract.
+ABSENT_SECOND_TIER_IDS: tuple[str, ...] = ("L2", "GB2", "ES2", "IT2", "FR2", "NL2", "PO2")
+
+LEAGUE_COUNTRY: dict[str, str] = {
+    "L1": "Germany",
+    "GB1": "England",
+    "ES1": "Spain",
+    "IT1": "Italy",
+    "FR1": "France",
+    "NL1": "Netherlands",
+    "PO1": "Portugal",
+    "BE1": "Belgium",
+    "DK1": "Denmark",
+    "A1": "Austria",
+    "SC1": "Scotland",
+    "TR1": "Türkiye",
+    "C1": "Switzerland",
+    "GR1": "Greece",
+    "NO1": "Norway",
+    "SE1": "Sweden",
+    "PL1": "Poland",
+    "RO1": "Romania",
+    "TS1": "Czech Republic",
+    "SER1": "Serbia",
+    "KR1": "Croatia",
+}
+
+LEAGUE_TIER_GROUP: dict[str, str] = {
+    **{cid: "top5_first_tier" for cid in TOP5_COMPETITION_IDS},
+    **{cid: "scouting_first_tier" for cid in SCOUTING_COMPETITION_IDS},
+}
+
 # ---------------------------------------------------------------------------
 # Temporal ML split (season = European season start year, July–June)
 # Train  <= 2023/24 (season <= 2023)
@@ -113,11 +170,36 @@ BRAND = {
     "gold": "#FFC857",
     "text": "#F4F4F6",
     "white": "#FFFFFF",
+    "hairline": "#DDE0E4",
     "font_headline": "Space Grotesk",
     "font_headline_alt": "Plus Jakarta Sans",
     "font_body": "Inter",
     "font_code": "JetBrains Mono",
 }
+
+THEME_REQUIRED_HEX: tuple[str, ...] = (
+    "#112A46",
+    "#0C1D31",
+    "#1B3A5C",
+    "#2E5078",
+    "#008080",
+    "#FF6F59",
+    "#FFC857",
+    "#F4F4F6",
+    "#9FB1C6",
+    "#DDE0E4",
+)
+
+SHOWCASE_REPORT_PAGES: tuple[str, ...] = (
+    "Executive Overview",
+    "Undervalued XI & Scouting",
+    "Model Explainability",
+    "Club Transfer Efficiency",
+    "Valuation Trajectory & Age Curves",
+    "Replacement Finder & Player Similarity",
+    "Transfer Market ROI & League Arbitrage",
+    "Model Diagnostics & Governance",
+)
 
 LAKEHOUSE_DEFAULT_ABFS = "/lakehouse/default"
 LANDING_SUBDIR = "Files/landing/transfermarkt"

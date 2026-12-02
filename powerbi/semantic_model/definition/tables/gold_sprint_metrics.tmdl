@@ -1,0 +1,29 @@
+table gold_sprint_metrics
+	lineageTag: ea000000-0000-4000-8000-000000000001
+
+	column notebook
+		dataType: string
+		sourceColumn: notebook
+		lineageTag: ea000000-0000-4000-8000-000000000101
+
+	column metric
+		dataType: string
+		sourceColumn: metric
+		lineageTag: ea000000-0000-4000-8000-000000000102
+
+	column value
+		dataType: string
+		sourceColumn: value
+		lineageTag: ea000000-0000-4000-8000-000000000103
+
+	column run_ts
+		dataType: string
+		sourceColumn: run_ts
+		lineageTag: ea000000-0000-4000-8000-000000000104
+
+	partition gold_sprint_metrics = entity
+		mode: directLake
+		source
+			entityName: gold_sprint_metrics
+			schemaName: dbo
+			expressionSource: DatabaseQuery

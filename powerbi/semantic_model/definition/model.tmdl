@@ -23,6 +23,16 @@ annotation PBI_QueryOrder = ["DatabaseQuery"]
 	ref table fact_paid_transfer_eval
 	ref table fact_model_diagnostics
 	ref table gold_model_health
+	ref table dim_league_tier
+	ref table dim_age_curve
+	ref table fact_age_curve_point
+	ref table fact_player_valuation_history
+	ref table fact_transfers_roi
+	ref table fact_player_career
+	ref table fact_player_similarity
+	ref table gold_model_diagnostics
+	ref table gold_data_quality_results
+	ref table gold_sprint_metrics
 	ref table _Measures
 	ref cultureInfo en-US
 
@@ -111,4 +121,57 @@ relationship rel_paid_date
 	fromColumn: fact_paid_transfer_eval.date_key
 	toColumn: dim_date.date_key
 	isActive: false
+
+relationship rel_hist_player
+	fromColumn: fact_player_valuation_history.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_hist_club
+	fromColumn: fact_player_valuation_history.club_id
+	toColumn: dim_club.club_id
+
+relationship rel_hist_competition
+	fromColumn: fact_player_valuation_history.competition_id
+	toColumn: dim_competition.competition_id
+
+relationship rel_hist_date
+	fromColumn: fact_player_valuation_history.date_key
+	toColumn: dim_date.date_key
+
+relationship rel_roi_player
+	fromColumn: fact_transfers_roi.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_roi_to_club
+	fromColumn: fact_transfers_roi.to_club_id
+	toColumn: dim_club.club_id
+
+relationship rel_roi_from_club
+	fromColumn: fact_transfers_roi.from_club_id
+	toColumn: dim_club.club_id
+	isActive: false
+
+relationship rel_roi_league
+	fromColumn: fact_transfers_roi.to_competition_id
+	toColumn: dim_league_tier.competition_id
+
+relationship rel_sim_target
+	fromColumn: fact_player_similarity.target_player_id
+	toColumn: dim_player.player_id
+
+relationship rel_career_player
+	fromColumn: fact_player_career.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_career_season
+	fromColumn: fact_player_career.season
+	toColumn: dim_season.season
+
+relationship rel_curve_point
+	fromColumn: fact_age_curve_point.position
+	toColumn: dim_age_curve.position
+
+relationship rel_tier_competition
+	fromColumn: dim_league_tier.competition_id
+	toColumn: dim_competition.competition_id
 

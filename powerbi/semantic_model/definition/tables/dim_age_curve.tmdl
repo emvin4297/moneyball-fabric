@@ -1,0 +1,51 @@
+table dim_age_curve
+	lineageTag: e2000000-0000-4000-8000-000000000001
+
+	column position
+		dataType: string
+		isKey
+		summarizeBy: none
+		sourceColumn: position
+		lineageTag: e2000000-0000-4000-8000-000000000101
+
+	column n_obs
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: n_obs
+		lineageTag: e2000000-0000-4000-8000-000000000102
+
+	column peak_age
+		dataType: double
+		formatString: 0.00
+		summarizeBy: average
+		sourceColumn: peak_age
+		lineageTag: e2000000-0000-4000-8000-000000000103
+
+	column r2
+		dataType: double
+		formatString: 0.000
+		summarizeBy: average
+		sourceColumn: r2
+		lineageTag: e2000000-0000-4000-8000-000000000104
+
+	column age_coef
+		dataType: double
+		formatString: 0.000
+		summarizeBy: none
+		sourceColumn: age_coef
+		lineageTag: e2000000-0000-4000-8000-000000000105
+
+	column age_sq_coef
+		dataType: double
+		formatString: 0.00000
+		summarizeBy: none
+		sourceColumn: age_sq_coef
+		lineageTag: e2000000-0000-4000-8000-000000000106
+
+	partition dim_age_curve = entity
+		mode: directLake
+		source
+			entityName: dim_age_curve
+			schemaName: dbo
+			expressionSource: DatabaseQuery

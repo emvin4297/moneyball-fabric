@@ -1,0 +1,3 @@
+Official Microsoft Fabric item icons extracted from npm package
+@fabric-msft/svg-icons@13.0.0 (MIT).
+https://www.npmjs.com/package/@fabric-msft/svg-icons
