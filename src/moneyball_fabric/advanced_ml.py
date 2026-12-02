@@ -119,6 +119,36 @@ def time_folds(frame: pd.DataFrame, season_col: str = "season") -> list[tuple[st
     return folds
 
 
+def _comparison_row(
+    *,
+    model_name: str,
+    split_name: str,
+    status: str,
+    model_version: str | None,
+    metrics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One fact_model_diagnostics row. Always includes model_version for Direct Lake."""
+    row: dict[str, Any] = {
+        "model_name": model_name,
+        "model_version": model_version,
+        "split_name": split_name,
+        "status": status,
+    }
+    if metrics:
+        row.update(metrics)
+    else:
+        row.update(
+            {
+                "n_rows": 0,
+                "r2_log": np.nan,
+                "rmse_log": np.nan,
+                "mae_eur": np.nan,
+                "medae_eur": np.nan,
+            }
+        )
+    return row
+
+
 def compare_regressors(
     train: pd.DataFrame,
     holdouts: dict[str, pd.DataFrame],
@@ -126,8 +156,14 @@ def compare_regressors(
     backends: list[str] | None = None,
     n_estimators: int = 200,
     random_state: int = 42,
+    model_version: str | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Fit each backend on train; score every named holdout split."""
+    """Fit each backend on train; score every named holdout split.
+
+    ``model_version`` is written onto every row so overwriting
+    ``fact_model_diagnostics`` stays compatible with the TMDL / Direct Lake
+    columns (notebook 04's ``diagnostics_rows`` already includes it).
+    """
     backends = backends or available_regressors()
     x_train, y_train, dummy_columns = design_matrix(train, include_interactions=True)
     mask = y_train.notna()
@@ -141,22 +177,26 @@ def compare_regressors(
             )
         except Exception as exc:
             rows.append(
-                {
-                    "model_name": name,
-                    "split_name": "train",
-                    "status": f"error:{exc}",
-                    "n_rows": 0,
-                    "r2_log": np.nan,
-                    "rmse_log": np.nan,
-                    "mae_eur": np.nan,
-                    "medae_eur": np.nan,
-                }
+                _comparison_row(
+                    model_name=name,
+                    split_name="train",
+                    status=f"error:{exc}",
+                    model_version=model_version,
+                )
             )
             continue
         fitted[backend] = {"model": model, "dummy_columns": dummy_columns, "feature_names": list(x_train.columns)}
         pred_train = np.asarray(model.predict(x_train), dtype="float64")
         metrics = log_split_metrics(y_train.to_numpy(), pred_train)
-        rows.append({"model_name": backend, "split_name": "train", "status": "ok", **metrics})
+        rows.append(
+            _comparison_row(
+                model_name=backend,
+                split_name="train",
+                status="ok",
+                model_version=model_version,
+                metrics=metrics,
+            )
+        )
         for split_name, part in holdouts.items():
             if part is None or part.empty:
                 continue
@@ -166,7 +206,15 @@ def compare_regressors(
             x_part = x_part[list(x_train.columns)]
             pred = np.asarray(model.predict(x_part), dtype="float64")
             metrics = log_split_metrics(y_part.to_numpy(), pred)
-            rows.append({"model_name": backend, "split_name": split_name, "status": "ok", **metrics})
+            rows.append(
+                _comparison_row(
+                    model_name=backend,
+                    split_name=split_name,
+                    status="ok",
+                    model_version=model_version,
+                    metrics=metrics,
+                )
+            )
     return pd.DataFrame(rows), fitted
 
 

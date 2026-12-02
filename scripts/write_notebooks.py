@@ -1307,7 +1307,14 @@ assert_no_temporal_leakage(splits)
     ),
     code(
         """holdouts = {SPLIT_VALID: splits[SPLIT_VALID], SPLIT_TEST: splits[SPLIT_TEST]}
-comparison, fitted = compare_regressors(splits[SPLIT_TRAIN], holdouts, n_estimators=200, random_state=42)
+comparison, fitted = compare_regressors(
+    splits[SPLIT_TRAIN],
+    holdouts,
+    n_estimators=200,
+    random_state=42,
+    model_version=MODEL_VERSION,
+)
+comparison["model_version"] = MODEL_VERSION
 print(comparison)
 
 diag_parts = [comparison.assign(group_type="overall", group_value="all")]
@@ -1332,6 +1339,8 @@ if best_name and best_name in fitted:
 gold_model_diagnostics = pd.concat(diag_parts, ignore_index=True, sort=False)
 local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
 write_delta_table(gold_model_diagnostics, "gold_model_diagnostics", spark=spark, local_dir=local_dir)
+if "model_version" not in comparison.columns:
+    comparison = comparison.assign(model_version=MODEL_VERSION)
 write_delta_table(comparison, "fact_model_diagnostics", spark=spark, local_dir=local_dir)"""
     ),
     code(
@@ -1514,6 +1523,7 @@ from moneyball_fabric.semantic import (
     model_inventory,
     required_tables_present,
     run_bpa_counts,
+    upsert_calculation_group,
     upsert_measures,
     validate_report_refs,
     wait_for_model_refresh,
@@ -1594,27 +1604,9 @@ if is_fabric() or spark is not None:
                 tom_add[name] = add_entity_table(tom, name)
             tom_summary["tom_table_add"] = tom_add
             tom_summary.update(upsert_measures(tom, ALL_MEASURES))
-            calc_ok = False
-            try:
-                if not any(getattr(t, "Name", "") == CALCULATION_GROUP["name"] for t in tom.model.Tables):
-                    tom.add_calculation_group(
-                        name=CALCULATION_GROUP["name"],
-                        description="Primary KPI switcher",
-                        precedence=CALCULATION_GROUP["precedence"],
-                    )
-                for item_name, expr in CALCULATION_GROUP["items"]:
-                    try:
-                        tom.add_calculation_item(
-                            table_name=CALCULATION_GROUP["name"],
-                            calculation_item_name=item_name,
-                            expression=expr,
-                        )
-                    except TypeError:
-                        tom.add_calculation_item(CALCULATION_GROUP["name"], item_name, expr)
-                calc_ok = True
-            except Exception as exc:
-                tom_summary["calculation_group_error"] = str(exc)
-            tom_summary["calculation_group"] = calc_ok
+            cg_stats = upsert_calculation_group(tom, CALCULATION_GROUP)
+            tom_summary.update(cg_stats)
+            print("CALCULATION GROUP", cg_stats)
             measure_table = tom_summary.get("home_table") or measure_table
 
         # Frame Direct Lake entity partitions so FK columns exist before relationships.

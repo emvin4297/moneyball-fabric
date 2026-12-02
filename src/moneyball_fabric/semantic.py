@@ -7,7 +7,7 @@ import json
 import time
 from typing import Any, Callable, Iterable
 
-from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, STAR_RELATIONSHIPS
+from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
 
 # Tables notebook 09 must bind into the live Direct Lake model if they exist in the lakehouse.
 REQUIRED_DIRECT_LAKE_TABLES: tuple[str, ...] = (
@@ -277,6 +277,164 @@ def upsert_measures(
         "measures_updated": updated,
         "measures_relocated_from_hidden": relocated,
         "measures_skipped": skipped,
+    }
+
+
+def _already_exists_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "already exists" in text or "duplicate" in text
+
+
+def _calculation_group_table(tom: Any, name: str) -> Any | None:
+    target = str(name or "").strip().lower()
+    for table in tom.model.Tables:
+        if str(getattr(table, "Name", "")).strip().lower() == target:
+            return table
+    return None
+
+
+def _iter_named_collection(collection: Any) -> list[Any]:
+    if collection is None:
+        return []
+    try:
+        return list(collection)
+    except TypeError:
+        try:
+            return [collection[i] for i in range(len(collection))]
+        except Exception:
+            return []
+
+
+def _calculation_items_by_name(table: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    if table is None:
+        return found
+    collections = []
+    calc_group = getattr(table, "CalculationGroup", None)
+    if calc_group is not None:
+        collections.append(getattr(calc_group, "CalculationItems", None))
+    collections.append(getattr(table, "CalculationItems", None))
+    for collection in collections:
+        for item in _iter_named_collection(collection):
+            item_name = getattr(item, "Name", None)
+            if item_name:
+                found[str(item_name)] = item
+    return found
+
+
+def _add_calculation_group(tom: Any, name: str, precedence: int, description: str) -> None:
+    fn = getattr(tom, "add_calculation_group", None)
+    if not callable(fn):
+        raise AttributeError("tom.add_calculation_group is not available")
+    try:
+        fn(name=name, description=description, precedence=precedence)
+        return
+    except TypeError:
+        pass
+    try:
+        fn(name, precedence)
+        return
+    except TypeError:
+        fn(name)
+
+
+def _add_calculation_item(tom: Any, table_name: str, item_name: str, expression: str) -> None:
+    fn = getattr(tom, "add_calculation_item", None)
+    if not callable(fn):
+        raise AttributeError("tom.add_calculation_item is not available")
+    try:
+        fn(table_name=table_name, calculation_item_name=item_name, expression=expression)
+        return
+    except TypeError:
+        pass
+    try:
+        fn(table_name=table_name, name=item_name, expression=expression)
+        return
+    except TypeError:
+        fn(table_name, item_name, expression)
+
+
+def upsert_calculation_group(
+    tom: Any, spec: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Create or refresh the Metric Switcher. Re-apply must not fail if items exist."""
+    spec = spec or CALCULATION_GROUP
+    name = str(spec["name"])
+    items = list(spec.get("items") or [])
+    precedence = int(spec.get("precedence") or 10)
+    description = str(spec.get("description") or "Primary KPI switcher")
+    created = False
+    added = 0
+    updated = 0
+    present = 0
+    errors: list[str] = []
+
+    table = _calculation_group_table(tom, name)
+    if table is None:
+        try:
+            _add_calculation_group(tom, name, precedence, description)
+            created = True
+            table = _calculation_group_table(tom, name)
+        except Exception as exc:
+            if _already_exists_error(exc):
+                table = _calculation_group_table(tom, name)
+            else:
+                return {
+                    "calculation_group": False,
+                    "calculation_group_created": False,
+                    "calculation_items_added": 0,
+                    "calculation_items_updated": 0,
+                    "calculation_items_present": 0,
+                    "calculation_items_errors": [str(exc)],
+                    "calculation_group_error": str(exc),
+                }
+
+    existing = _calculation_items_by_name(table)
+    for item_name, expression in items:
+        hit = existing.get(item_name)
+        if hit is not None:
+            try:
+                if getattr(hit, "Expression", None) != expression:
+                    hit.Expression = expression
+                updated += 1
+                present += 1
+            except Exception as exc:
+                # Item is already in the model and usable even if expression could not be written.
+                present += 1
+                errors.append(f"{item_name}: update {exc}")
+            continue
+        try:
+            _add_calculation_item(tom, name, item_name, expression)
+            added += 1
+            present += 1
+            existing[item_name] = object()
+        except Exception as exc:
+            if _already_exists_error(exc):
+                present += 1
+                try:
+                    existing = _calculation_items_by_name(_calculation_group_table(tom, name) or table)
+                    hit = existing.get(item_name)
+                    if hit is not None and getattr(hit, "Expression", None) != expression:
+                        hit.Expression = expression
+                        updated += 1
+                except Exception:
+                    pass
+            else:
+                errors.append(f"{item_name}: {exc}")
+
+    usable = table is not None and present >= len(items)
+    if not usable and table is not None and present > 0 and not items:
+        usable = True
+    if not usable and table is not None and len(items) == 0:
+        usable = True
+    return {
+        "calculation_group": bool(usable),
+        "calculation_group_created": created,
+        "calculation_items_added": added,
+        "calculation_items_updated": updated,
+        "calculation_items_present": present,
+        "calculation_items_errors": errors,
+        "calculation_group_error": None if usable else ("; ".join(errors) or "calculation group not present"),
     }
 
 
@@ -820,6 +978,79 @@ def run_bpa_counts(labs: Any, *, dataset: str, workspace: str) -> dict[str, int]
     return count_bpa_by_severity(bpa)
 
 
+_SIZE_COLUMN_TOKENS = frozenset(
+    {
+        "usedsize",
+        "totalsize",
+        "datasize",
+        "allocatedsize",
+        "size",
+        "bytes",
+        "usedbytes",
+        "totalbytes",
+        "cardinalitysize",
+        "columnsize",
+        "tablesize",
+        "dictionarysize",
+        "hierarchysize",
+        "usedkb",
+        "datakb",
+    }
+)
+_SIZE_COLUMN_SKIP = ("id", "count", "number", "ordinal", "index", "rank", "row")
+_INFO_VERTIPAQ_FUNCTIONS: tuple[tuple[str, str], ...] = (
+    ("evaluate_dax_INFO.STORAGETABLECOLUMNSEGMENTS", "INFO.STORAGETABLECOLUMNSEGMENTS()"),
+    ("evaluate_dax_INFO.STORAGETABLES", "INFO.STORAGETABLES()"),
+    ("evaluate_dax_INFO.STORAGETABLECOLUMNS", "INFO.STORAGETABLECOLUMNS()"),
+)
+
+
+def _normalize_info_col(name: Any) -> str:
+    token = str(name or "")
+    if "[" in token:
+        token = token.rsplit("[", 1)[-1]
+    token = token.replace("]", "")
+    return "".join(ch for ch in token.lower() if ch.isalnum())
+
+
+def _dax_bracket_name(col: Any) -> str:
+    token = str(col or "")
+    if "[" in token:
+        token = token.rsplit("[", 1)[-1]
+    token = token.replace("]", "").strip()
+    return f"[{token}]"
+
+
+def _size_column_name(frame: Any) -> str | None:
+    """Pick a real VertiPaq size column. Do not fall back to IDs or row counts."""
+    if frame is None or not hasattr(frame, "columns"):
+        return None
+    exact: list[Any] = []
+    fuzzy: list[Any] = []
+    for col in frame.columns:
+        norm = _normalize_info_col(col)
+        if not norm:
+            continue
+        if norm in _SIZE_COLUMN_TOKENS:
+            exact.append(col)
+            continue
+        if "size" in norm or "byte" in norm:
+            if any(skip in norm for skip in _SIZE_COLUMN_SKIP):
+                continue
+            fuzzy.append(col)
+    if exact:
+        return exact[0]
+    if fuzzy:
+        return fuzzy[0]
+    return None
+
+
+def _frame_columns(frame: Any) -> list[str]:
+    if frame is None or not hasattr(frame, "columns"):
+        return []
+    return [str(c) for c in list(frame.columns)]
+
+
 def vertipaq_total_bytes(vp: Any) -> int:
     frames = []
     if isinstance(vp, dict):
@@ -831,16 +1062,7 @@ def vertipaq_total_bytes(vp: Any) -> int:
     total = 0
     matched = False
     for frame in frames:
-        size_col = next(
-            (
-                c
-                for c in frame.columns
-                if "total size" in str(c).lower()
-                or str(c).lower() in {"size", "bytes", "total_size", "cardinality size"}
-                or "byte" in str(c).lower()
-            ),
-            None,
-        )
+        size_col = _size_column_name(frame)
         if size_col is None:
             continue
         matched = True
@@ -860,24 +1082,8 @@ def _sum_size_frame(frame: Any) -> int | None:
         return None
     import pandas as pd
 
-    size_col = next(
-        (
-            c
-            for c in frame.columns
-            if "used_size" in str(c).lower()
-            or "total size" in str(c).lower()
-            or "data size" in str(c).lower()
-            or str(c).lower() in {"size", "bytes", "total_size"}
-            or "byte" in str(c).lower()
-        ),
-        None,
-    )
+    size_col = _size_column_name(frame)
     if size_col is None:
-        for col in reversed(list(frame.columns)):
-            nums = pd.to_numeric(frame[col], errors="coerce")
-            if nums.notna().any():
-                total = int(nums.fillna(0).sum())
-                return total if total > 0 else None
         return None
     total = int(pd.to_numeric(frame[size_col], errors="coerce").fillna(0).sum())
     return total if total > 0 else None
@@ -896,6 +1102,52 @@ def _evaluate_dax(fabric: Any, dataset: str, workspace: str, dax: str) -> Any:
             return fn(dataset, dax, workspace)
 
 
+def _vertipaq_from_info_function(
+    fabric: Any, dataset: str, workspace: str, info_fn: str
+) -> tuple[int | None, str]:
+    """Introspect INFO.* column names, then sum a real size column if one exists."""
+    notes: list[str] = []
+    preview = None
+    full_frame = None
+    for dax in (f"EVALUATE TOPN(5, {info_fn})", f"EVALUATE {info_fn}"):
+        try:
+            preview = _evaluate_dax(fabric, dataset, workspace, dax)
+            notes.append(f"{dax} columns={_frame_columns(preview)} rows={len(preview)}")
+            if not dax.startswith("EVALUATE TOPN"):
+                full_frame = preview
+            break
+        except Exception as exc:
+            notes.append(f"{dax}: {type(exc).__name__}: {exc}")
+    if preview is None:
+        return None, " | ".join(notes)
+
+    size_col = _size_column_name(preview)
+    if size_col is None:
+        notes.append("no size column")
+        return None, " | ".join(notes)
+
+    dax_col = _dax_bracket_name(size_col)
+    for dax in (
+        f'EVALUATE ROW("used_size", SUMX({info_fn}, {dax_col}))',
+        f"EVALUATE SELECTCOLUMNS({info_fn}, {dax_col})",
+        f"EVALUATE {info_fn}",
+    ):
+        try:
+            frame = _evaluate_dax(fabric, dataset, workspace, dax)
+            size = _sum_size_frame(frame)
+            if size:
+                return int(size), f"sum {dax_col}"
+            notes.append(f"{dax}: unusable columns={_frame_columns(frame)}")
+        except Exception as exc:
+            notes.append(f"{dax}: {type(exc).__name__}: {exc}")
+
+    if full_frame is not None:
+        size = _sum_size_frame(full_frame)
+        if size:
+            return int(size), f"full-frame sum {dax_col}"
+    return None, " | ".join(notes)
+
+
 def measure_vertipaq_size(
     labs: Any,
     fabric: Any | None = None,
@@ -905,7 +1157,7 @@ def measure_vertipaq_size(
     retries: int = 4,
     sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    """Retry vertipaq_analyzer, then real alternative size queries. Never invent 0."""
+    """Retry vertipaq_analyzer, then introspect INFO.* size columns. Never invent 0."""
     sleeper = sleep or time.sleep
     errors: list[str] = []
     for attempt in range(1, retries + 1):
@@ -933,30 +1185,21 @@ def measure_vertipaq_size(
                 break
             except Exception as exc:
                 errors.append(f"warmup: {type(exc).__name__}: {exc}")
-        segment_queries = (
-            (
-                "evaluate_dax_INFO.STORAGETABLECOLUMNSEGMENTS",
-                "EVALUATE SELECTCOLUMNS(INFO.STORAGETABLECOLUMNSEGMENTS(),[TABLE_ID],[DIMENSION_NAME],[USED_SIZE])",
-            ),
-            (
-                "evaluate_dax_INFO.STORAGETABLES",
-                "EVALUATE SELECTCOLUMNS(INFO.STORAGETABLES(),[NAME],[USED_SIZE])",
-            ),
-        )
-        for method, dax in segment_queries:
-            try:
-                frame = _evaluate_dax(fabric, dataset, workspace, dax)
-                size = _sum_size_frame(frame)
+
+        info_attempts = max(2, min(retries, 3))
+        for attempt in range(1, info_attempts + 1):
+            for method, info_fn in _INFO_VERTIPAQ_FUNCTIONS:
+                size, note = _vertipaq_from_info_function(fabric, dataset, workspace, info_fn)
                 if size:
                     return {
                         "vertipaq_total_size_bytes": int(size),
                         "vertipaq_method": method,
                         "vertipaq_error": None,
-                        "vertipaq_attempts": retries,
+                        "vertipaq_attempts": retries + attempt,
                     }
-                errors.append(f"{method}: unusable size frame")
-            except Exception as exc:
-                errors.append(f"{method}: {type(exc).__name__}: {exc}")
+                errors.append(f"{method}[{attempt}]: {note}")
+            if attempt < info_attempts:
+                sleeper(5 * attempt)
 
     list_fn = getattr(labs, "list_tables", None)
     if callable(list_fn):
@@ -973,7 +1216,9 @@ def measure_vertipaq_size(
                     "vertipaq_error": None,
                     "vertipaq_attempts": retries,
                 }
-            errors.append("list_tables_extended: unusable size frame")
+            errors.append(
+                f"list_tables_extended: no size column in {_frame_columns(frame)}"
+            )
         except Exception as exc:
             errors.append(f"list_tables_extended: {type(exc).__name__}: {exc}")
 
@@ -1011,7 +1256,7 @@ def measure_vertipaq_size(
     return {
         "vertipaq_total_size_bytes": None,
         "vertipaq_method": "failed",
-        "vertipaq_error": " | ".join(errors[-8:]),
+        "vertipaq_error": " | ".join(errors[-12:]),
         "vertipaq_attempts": retries,
     }
 

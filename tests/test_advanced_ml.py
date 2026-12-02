@@ -13,10 +13,22 @@ def test_compare_regressors_scores_each_split():
         backends=backends,
         n_estimators=40,
         random_state=4,
+        model_version="adv-test",
     )
     assert not comparison.empty
     assert set(comparison["split_name"]) >= {SPLIT_VALID, SPLIT_TEST, "train"}
+    assert "model_version" in comparison.columns
+    assert (comparison["model_version"] == "adv-test").all()
     assert fitted
     ok = comparison[comparison["status"] == "ok"]
     assert not ok.empty
     assert ok["r2_log"].notna().any()
+
+    unlabeled, _ = compare_regressors(
+        splits[SPLIT_TRAIN],
+        {SPLIT_TEST: splits[SPLIT_TEST]},
+        backends=backends[:1],
+        n_estimators=20,
+        random_state=4,
+    )
+    assert "model_version" in unlabeled.columns

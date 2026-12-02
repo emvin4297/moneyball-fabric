@@ -170,10 +170,12 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "fact_player_similarity" in code07
     assert "gold_model_diagnostics" in code07
     assert "fact_model_diagnostics" in code07
+    assert "model_version=MODEL_VERSION" in code07
     code09 = _notebook_code("09_semantic_model_expansion.ipynb")
     assert "update_report_from_reportjson" in code09
     assert "Metric Switcher" in code09
     assert "build_showcase_report" in code09
+    assert "upsert_calculation_group" in code09
     assert "upsert_measures" in code09
     assert "all_measures" in code09 or "upsert_measures" in code09
     assert "wait_for_model_refresh" in code09

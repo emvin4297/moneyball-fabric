@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from moneyball_fabric.dax import ALL_MEASURES
+from moneyball_fabric.dax import ALL_MEASURES, CALCULATION_GROUP
 from moneyball_fabric.report import build_showcase_report
 from moneyball_fabric.semantic import (
     REQUIRED_DIRECT_LAKE_TABLES,
@@ -13,6 +13,7 @@ from moneyball_fabric.semantic import (
     iter_report_field_refs,
     logical_table_name,
     measure_vertipaq_size,
+    upsert_calculation_group,
     upsert_measures,
     validate_report_refs,
     vertipaq_total_bytes,
@@ -49,12 +50,24 @@ class _Rel:
         self.ToColumn = _Column(tcol, to)
 
 
+class _CalcItem:
+    def __init__(self, name, expression):
+        self.Name = name
+        self.Expression = expression
+
+
+class _CalcGroup:
+    def __init__(self, items=()):
+        self.CalculationItems = list(items)
+
+
 class _Table:
     def __init__(self, name, measures=(), columns=()):
         self.Name = name
         self.Description = ""
         self.Measures = list(measures)
         self.Columns = [_Column(c, self) for c in columns]
+        self.CalculationGroup = None
 
 
 class _Model:
@@ -69,6 +82,8 @@ class _Tom:
         self.added_measures = []
         self.added_rels = []
         self.added_tables = []
+        self.added_calc_groups = []
+        self.added_calc_items = []
 
     def all_measures(self):
         for table in self.model.Tables:
@@ -94,6 +109,24 @@ class _Tom:
 
     def add_entity_partition(self, **kwargs):
         return kwargs
+
+    def add_calculation_group(self, name, description=None, precedence=None):
+        if any(t.Name == name for t in self.model.Tables):
+            raise ValueError(f"Item '{name}' already exists in the collection.")
+        table = _Table(name)
+        table.CalculationGroup = _CalcGroup()
+        self.model.Tables.append(table)
+        self.added_calc_groups.append(name)
+
+    def add_calculation_item(self, table_name, calculation_item_name, expression):
+        table = next(t for t in self.model.Tables if t.Name == table_name)
+        if table.CalculationGroup is None:
+            table.CalculationGroup = _CalcGroup()
+        items = table.CalculationGroup.CalculationItems
+        if any(item.Name == calculation_item_name for item in items):
+            raise ValueError(f"Item '{calculation_item_name}' already exists in the collection.")
+        items.append(_CalcItem(calculation_item_name, expression))
+        self.added_calc_items.append(calculation_item_name)
 
 
 def test_upsert_measures_updates_wherever_they_live():
@@ -216,6 +249,35 @@ def test_wait_for_model_refresh_polls_until_completed():
     assert slept
 
 
+def test_upsert_calculation_group_is_idempotent():
+    tom = _Tom([])
+    first = upsert_calculation_group(tom, CALCULATION_GROUP)
+    assert first["calculation_group"] is True
+    assert first["calculation_group_created"] is True
+    assert first["calculation_items_added"] == len(CALCULATION_GROUP["items"])
+    second = upsert_calculation_group(tom, CALCULATION_GROUP)
+    assert second["calculation_group"] is True
+    assert second["calculation_group_created"] is False
+    assert second["calculation_items_added"] == 0
+    assert second["calculation_items_updated"] == len(CALCULATION_GROUP["items"])
+    assert second["calculation_group_error"] is None
+    switcher = next(t for t in tom.model.Tables if t.Name == "Metric Switcher")
+    names = [item.Name for item in switcher.CalculationGroup.CalculationItems]
+    assert names == [item[0] for item in CALCULATION_GROUP["items"]]
+
+
+def test_upsert_calculation_group_reports_success_when_items_already_exist():
+    table = _Table("Metric Switcher")
+    table.CalculationGroup = _CalcGroup(
+        [_CalcItem(name, "old") for name, _expr in CALCULATION_GROUP["items"]]
+    )
+    tom = _Tom([table])
+    out = upsert_calculation_group(tom, CALCULATION_GROUP)
+    assert out["calculation_group"] is True
+    assert out["calculation_items_updated"] == len(CALCULATION_GROUP["items"])
+    assert table.CalculationGroup.CalculationItems[0].Expression == "[Market Value EUR]"
+
+
 def test_measure_vertipaq_size_retries_then_uses_dax_fallback():
     class Labs:
         def vertipaq_analyzer(self, dataset, workspace):
@@ -226,8 +288,12 @@ def test_measure_vertipaq_size_retries_then_uses_dax_fallback():
 
     class Fabric:
         def evaluate_dax(self, dataset, workspace, dax_string):
+            if "USED_SIZE" in dax_string:
+                raise RuntimeError("Column 'USED_SIZE' cannot be found")
             if "STORAGETABLECOLUMNSEGMENTS" in dax_string:
-                return pd.DataFrame({"TABLE_ID": [1, 2], "USED_SIZE": [100, 250]})
+                return pd.DataFrame({"TABLE_ID": [1, 2], "UsedSize": [100, 250]})
+            if "STORAGETABLES" in dax_string:
+                return pd.DataFrame({"Name": ["a"], "RowCount": [10]})
             return pd.DataFrame({"Value": [1]})
 
     out = measure_vertipaq_size(
@@ -241,6 +307,38 @@ def test_measure_vertipaq_size_retries_then_uses_dax_fallback():
     assert out["vertipaq_total_size_bytes"] == 350
     assert out["vertipaq_method"] == "evaluate_dax_INFO.STORAGETABLECOLUMNSEGMENTS"
     assert out["vertipaq_error"] is None
+
+
+def test_measure_vertipaq_size_introspects_storagetables_usedsize():
+    class Labs:
+        def vertipaq_analyzer(self, dataset, workspace):
+            raise RuntimeError("An unexpected exception occurred")
+
+        def list_tables(self, dataset, workspace, extended=True):
+            raise RuntimeError("no list_tables")
+
+    class Fabric:
+        def evaluate_dax(self, dataset, workspace, dax_string):
+            if "USED_SIZE" in dax_string:
+                raise RuntimeError("Column 'USED_SIZE' cannot be found")
+            if "STORAGETABLECOLUMNSEGMENTS" in dax_string:
+                raise RuntimeError("STORAGETABLECOLUMNSEGMENTS unavailable")
+            if "STORAGETABLECOLUMNS" in dax_string:
+                raise RuntimeError("STORAGETABLECOLUMNS unavailable")
+            if "STORAGETABLES" in dax_string:
+                return pd.DataFrame({"[Name]": ["DimPlayer"], "[UsedSize]": [512]})
+            return pd.DataFrame({"Value": [1]})
+
+    out = measure_vertipaq_size(
+        Labs(),
+        Fabric(),
+        dataset="ds",
+        workspace="ws",
+        retries=1,
+        sleep=lambda _s: None,
+    )
+    assert out["vertipaq_total_size_bytes"] == 512
+    assert out["vertipaq_method"] == "evaluate_dax_INFO.STORAGETABLES"
 
 
 def test_measure_vertipaq_size_never_reports_fake_zero():
