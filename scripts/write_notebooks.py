@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK_DIR = ROOT / "notebooks"
+sys.path.insert(0, str(ROOT / "src"))
+
+from moneyball_fabric._build import BUILD_ID, REQUIRED_MODULE_FILES  # noqa: E402
 
 KERNEL = {
     "kernelspec": {
@@ -58,21 +62,39 @@ def write(name: str, cells: list[dict]) -> None:
     print(f"wrote {path}")
 
 
-BOOTSTRAP_CODE = """from pathlib import Path
+_REQUIRED_LITERAL = ", ".join(repr(name) for name in REQUIRED_MODULE_FILES)
+
+BOOTSTRAP_CODE = f"""from pathlib import Path
 import io
 import shutil
 import zipfile
 import urllib.request
 
+_EXPECTED_BUILD_ID = {BUILD_ID!r}
+_REQUIRED_MODULES = ({_REQUIRED_LITERAL})
 _files = Path("/lakehouse/default/Files")
 _dest = _files / "moneyball-fabric"
 _pkg = _dest / "src" / "moneyball_fabric"
-_lakehouse_py = _pkg / "lakehouse.py"
-_marker = "read_spark_table_as_pandas"
-_stale = _lakehouse_py.exists() and _marker not in _lakehouse_py.read_text(encoding="utf-8", errors="ignore")
+
+def _read_build_id(pkg):
+    path = pkg / "_build.py"
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("BUILD_ID"):
+            return stripped.split("=", 1)[1].strip().strip("\\\"'")
+    return None
+
+_missing = [name for name in _REQUIRED_MODULES if not (_pkg / name).exists()]
+_found_id = _read_build_id(_pkg) if _pkg.exists() else None
+_stale = (_found_id != _EXPECTED_BUILD_ID) or bool(_missing)
 if _files.exists() and ((not _pkg.exists()) or _stale):
     url = "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip"
-    print(f"Bootstrapping {_dest} from {url} (stale={_stale})")
+    print(
+        f"Bootstrapping {{_dest}} from {{url}} "
+        f"(stale={{_stale}} found_id={{_found_id!r}} expected={{_EXPECTED_BUILD_ID!r}} missing={{_missing}})"
+    )
     extracted = _files / "moneyball-fabric-main"
     if extracted.exists():
         shutil.rmtree(extracted)
@@ -83,7 +105,10 @@ if _files.exists() and ((not _pkg.exists()) or _stale):
         if _dest.exists():
             shutil.rmtree(_dest)
         extracted.rename(_dest)
-    print(f"bootstrap complete: {_pkg.exists()}")
+    print(
+        f"bootstrap complete: exists={{_pkg.exists()}} "
+        f"build_id={{_read_build_id(_pkg)!r}} missing={{[n for n in _REQUIRED_MODULES if not (_pkg / n).exists()]}}"
+    )
 """
 
 
@@ -1104,8 +1129,9 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import pandas as pd
 
-from moneyball_fabric.config import ANALYTICAL_COMPETITION_IDS, ANALYTICAL_LEAGUES, ABSENT_SECOND_TIER_IDS
+from moneyball_fabric.config import ANALYTICAL_COMPETITION_IDS, ANALYTICAL_LEAGUES, ABSENT_SECOND_TIER_IDS, EXTENDED_BRONZE_TABLES
 from moneyball_fabric.extended import build_extended_pipeline
+from moneyball_fabric.ingest import ingest_table, missing_bronze_tables
 from moneyball_fabric.gold import GOLD_ZORDER
 from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
@@ -1116,23 +1142,39 @@ print("analytical leagues", ANALYTICAL_LEAGUES)
 print("absent second-tier ids (not in extract)", ABSENT_SECOND_TIER_IDS)"""
     ),
     code(
-        """def load_bronze(name: str) -> pd.DataFrame:
+        """# All of these were already in the live notebook 01 BRONZE_TABLES list.
+# If a table is missing in this lakehouse (older 01), land it from the same R2 URLs.
+print("extended bronze required", EXTENDED_BRONZE_TABLES)
+assert "club_games" in EXTENDED_BRONZE_TABLES
+print("missing bronze", missing_bronze_tables(EXTENDED_BRONZE_TABLES, spark=spark, local_dir=None if spark is not None else REPO_ROOT / "data" / "bronze"))
+
+def land_bronze_from_r2(name: str) -> pd.DataFrame:
+    landing = Path("/lakehouse/default/Files/landing/transfermarkt") if spark is not None else REPO_ROOT / "data" / "landing"
+    frame, meta = ingest_table(name, dest_dir=landing)
+    print(f"landed bronze_{name} from R2 rows={meta.row_count} etag={meta.etag}")
+    write_delta_table(
+        frame,
+        f"bronze_{name}",
+        spark=spark,
+        local_dir=None if spark is not None else REPO_ROOT / "data" / "bronze",
+    )
+    return frame
+
+def load_bronze(name: str) -> pd.DataFrame:
     table = f"bronze_{name}"
     if spark is not None:
-        return read_spark_table_as_pandas(spark, table)
+        try:
+            return read_spark_table_as_pandas(spark, table)
+        except Exception as exc:
+            print(f"{table} not readable ({type(exc).__name__}); landing from R2")
+            return land_bronze_from_r2(name)
     path = REPO_ROOT / "data" / "bronze" / f"{table}.parquet"
-    return pd.read_parquet(path)
+    if path.exists():
+        return pd.read_parquet(path)
+    print(f"{table} not on disk; landing from R2")
+    return land_bronze_from_r2(name)
 
-bronze = {
-    "competitions": load_bronze("competitions"),
-    "clubs": load_bronze("clubs"),
-    "players": load_bronze("players"),
-    "player_valuations": load_bronze("player_valuations"),
-    "transfers": load_bronze("transfers"),
-    "appearances": load_bronze("appearances"),
-    "games": load_bronze("games"),
-    "club_games": load_bronze("club_games"),
-}
+bronze = {name: load_bronze(name) for name in EXTENDED_BRONZE_TABLES}
 {k: v.shape for k, v in bronze.items()}"""
     ),
     code(
@@ -1661,6 +1703,31 @@ write_delta_table(sprint_metrics_frame("09_semantic_model_expansion", SPRINT_MET
 ]
 
 
+def ensure_bootstrap_in_05() -> None:
+    """Keep the live-verified 05 notebook, but refresh its lakehouse clone bootstrap."""
+    path = NOTEBOOK_DIR / "05_sempy_labs_governance.ipynb"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    bootstrap_cell = code(BOOTSTRAP_CODE)
+    existing = None
+    for index, cell in enumerate(payload["cells"]):
+        source = "".join(cell.get("source") or [])
+        if "_dest = _files / \"moneyball-fabric\"" in source or "_EXPECTED_BUILD_ID" in source:
+            existing = index
+            break
+    if existing is None:
+        insert_at = 1
+        for index, cell in enumerate(payload["cells"]):
+            source = "".join(cell.get("source") or [])
+            if source.strip().startswith("%pip"):
+                insert_at = index + 1
+                break
+        payload["cells"].insert(insert_at, bootstrap_cell)
+    else:
+        payload["cells"][existing] = bootstrap_cell
+    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    print(f"updated bootstrap in {path}")
+
+
 def main() -> None:
     NOTEBOOK_DIR.mkdir(parents=True, exist_ok=True)
     write("01_bronze_ingest.ipynb", NB01)
@@ -1672,7 +1739,8 @@ def main() -> None:
     write("08_data_quality.ipynb", NB08)
     write("09_semantic_model_expansion.ipynb", NB09)
     # notebooks/05_sempy_labs_governance.ipynb is the live Fabric-verified notebook.
-    # Do not regenerate it here; a SPRINT_METRICS_05 cell is appended separately.
+    # Do not regenerate it here; only refresh the bootstrap cell.
+    ensure_bootstrap_in_05()
 
 
 if __name__ == "__main__":

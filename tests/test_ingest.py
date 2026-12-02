@@ -3,7 +3,14 @@ from pathlib import Path
 
 import pandas as pd
 
-from moneyball_fabric.ingest import IngestMeta, read_csv_gz_bytes, table_url
+from moneyball_fabric.config import EXTENDED_BRONZE_TABLES
+from moneyball_fabric.ingest import (
+    IngestMeta,
+    bronze_table_present,
+    missing_bronze_tables,
+    read_csv_gz_bytes,
+    table_url,
+)
 
 
 class _Response:
@@ -50,3 +57,22 @@ def test_read_csv_gz_bytes_roundtrip(tmp_path: Path):
     (tmp_path / "players.csv.gz").write_bytes(payload)
     again = pd.read_csv(tmp_path / "players.csv.gz")
     assert len(again) == 2
+
+
+def test_missing_bronze_tables_detects_absent_parquet(tmp_path: Path):
+    (tmp_path / "bronze_competitions.parquet").write_text("x")
+    assert bronze_table_present("competitions", local_dir=tmp_path)
+    assert not bronze_table_present("club_games", local_dir=tmp_path)
+    missing = missing_bronze_tables(EXTENDED_BRONZE_TABLES, local_dir=tmp_path)
+    assert "club_games" in missing
+    assert "competitions" not in missing
+    assert set(EXTENDED_BRONZE_TABLES) <= {
+        "competitions",
+        "clubs",
+        "players",
+        "player_valuations",
+        "transfers",
+        "appearances",
+        "games",
+        "club_games",
+    }

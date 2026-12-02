@@ -34,6 +34,19 @@ BRONZE_TABLES: tuple[str, ...] = (
     "national_teams",
 )
 
+# Subset notebook 06 reads. All of these are in BRONZE_TABLES and were already
+# landed by the live notebook 01; 06 re-downloads from R2 only if a table is missing.
+EXTENDED_BRONZE_TABLES: tuple[str, ...] = (
+    "competitions",
+    "clubs",
+    "players",
+    "player_valuations",
+    "transfers",
+    "appearances",
+    "games",
+    "club_games",
+)
+
 # ---------------------------------------------------------------------------
 # Upstream snapshot cut-off (summer 2026 freeze)
 # Documented by dcaribou/transfermarkt-datasets. Do not treat later dates in

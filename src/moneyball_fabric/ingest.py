@@ -15,6 +15,7 @@ import requests
 
 from moneyball_fabric.config import (
     BRONZE_TABLES,
+    EXTENDED_BRONZE_TABLES,
     HTTP_USER_AGENT,
     R2_BASE_URL,
     SNAPSHOT_CUTOFF,
@@ -145,3 +146,45 @@ def ingest_all(
         frames[table_name] = frame
         records.append(asdict(meta))
     return frames, pd.DataFrame.from_records(records)
+
+
+def bronze_table_present(
+    table_name: str,
+    *,
+    spark: Any = None,
+    local_dir: Path | None = None,
+) -> bool:
+    """True when `bronze_{table_name}` already exists in the lakehouse or local dir."""
+    qualified = table_name if table_name.startswith("bronze_") else f"bronze_{table_name}"
+    if spark is not None:
+        catalog = getattr(spark, "catalog", None)
+        exists = getattr(catalog, "tableExists", None) if catalog is not None else None
+        if callable(exists):
+            try:
+                if exists(qualified):
+                    return True
+            except Exception:
+                pass
+        try:
+            spark.table(qualified).limit(0)
+            return True
+        except Exception:
+            return False
+    if local_dir is not None:
+        return (Path(local_dir) / f"{qualified}.parquet").exists() or (
+            Path(local_dir) / qualified
+        ).exists()
+    return False
+
+
+def missing_bronze_tables(
+    tables: tuple[str, ...] = EXTENDED_BRONZE_TABLES,
+    *,
+    spark: Any = None,
+    local_dir: Path | None = None,
+) -> list[str]:
+    return [
+        name
+        for name in tables
+        if not bronze_table_present(name, spark=spark, local_dir=local_dir)
+    ]

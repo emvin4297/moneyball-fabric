@@ -57,13 +57,18 @@ def test_bronze_notebook_uses_relative_onelake_spark_path():
 
 
 def test_bronze_notebook_bootstraps_repo_into_lakehouse_files():
+    from moneyball_fabric._build import BUILD_ID, REQUIRED_MODULE_FILES
+
     code = _notebook_code("01_bronze_ingest.ipynb")
     assert 'Path("/lakehouse/default/Files")' in code
     assert '_dest / "src" / "moneyball_fabric"' in code
     assert "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip" in code
     assert "extractall" in code
-    assert "read_spark_table_as_pandas" in code
     assert "((not _pkg.exists()) or _stale)" in code
+    assert f'_EXPECTED_BUILD_ID = "{BUILD_ID}"' in code or f"_EXPECTED_BUILD_ID = '{BUILD_ID}'" in code
+    assert "_read_build_id" in code
+    for name in REQUIRED_MODULE_FILES:
+        assert repr(name) in code, name
 
 
 def test_bronze_notebook_casts_void_columns_before_delta_write():
@@ -125,6 +130,7 @@ def test_spark_notebooks_use_nulltype_safe_pandas_reader():
         assert ".toPandas()" not in code, name
         assert "spark.table(" not in code, name
         assert "((not _pkg.exists()) or _stale)" in code, name
+        assert "_EXPECTED_BUILD_ID" in code, name
 
 
 def test_every_notebook_prints_sprint_metrics_json():
@@ -135,11 +141,30 @@ def test_every_notebook_prints_sprint_metrics_json():
         assert "gold_sprint_metrics" in code, name
 
 
+def test_every_notebook_bootstraps_on_build_id_mismatch():
+    from moneyball_fabric._build import BUILD_ID, REQUIRED_MODULE_FILES
+
+    for name in NOTEBOOKS:
+        code = _notebook_code(name)
+        assert (
+            f'_EXPECTED_BUILD_ID = "{BUILD_ID}"' in code
+            or f"_EXPECTED_BUILD_ID = '{BUILD_ID}'" in code
+        ), name
+        assert "((not _pkg.exists()) or _stale)" in code, name
+        assert "_found_id != _EXPECTED_BUILD_ID" in code, name
+        for module in REQUIRED_MODULE_FILES:
+            assert repr(module) in code, f"{name} missing required {module}"
+
+
 def test_extended_and_ml_notebooks_cover_sprint_scope():
     code06 = _notebook_code("06_extended_data.ipynb")
     assert "ANALYTICAL_COMPETITION_IDS" in code06
     assert "fact_transfers_roi" in code06
     assert "dim_age_curve" in code06
+    assert "EXTENDED_BRONZE_TABLES" in code06
+    assert "land_bronze_from_r2" in code06
+    assert "ingest_table" in code06
+    assert "club_games" in code06
     code07 = _notebook_code("07_advanced_ml.ipynb")
     assert "%pip install -q xgboost catboost shap" in code07
     assert "fact_player_similarity" in code07
