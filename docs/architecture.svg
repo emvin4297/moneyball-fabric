@@ -116,10 +116,10 @@
   <text x="1142" y="552" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#008080">05_sempy_labs</text>
   <rect x="1224" y="440" width="140" height="130" rx="10" fill="#1B3A5C"/>
   <text x="1294" y="468" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">4-page report</text>
-  <text x="1294" y="490" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">1 Executive</text>
-  <text x="1294" y="506" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">2 Undervalued XI</text>
-  <text x="1294" y="522" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">3 Explainability</text>
-  <text x="1294" y="538" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">4 Club efficiency</text>
+  <text x="1294" y="488" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">1 Executive overview</text>
+  <text x="1294" y="504" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">2 Undervalued XI</text>
+  <text x="1294" y="520" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">3 Explainability</text>
+  <text x="1294" y="536" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">4 Club efficiency</text>
   <text x="1294" y="556" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#FFC857">dark-first theme</text>
 
   <text x="56" y="630" font-family="Inter, sans-serif" font-size="12" fill="#9FB1C6">Temporal split (no leakage): Train ≤ 2023/24  ·  Validation 2024/25  ·  Test 2025/26</text>

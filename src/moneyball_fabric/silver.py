@@ -84,7 +84,15 @@ def clean_valuations(
     out = _datetime_cols(valuations, ("date",))
     out = _numeric_cols(out, ("player_id", "current_club_id", "market_value_in_eur"))
     out = add_season_from_date(out, "date", "season")
-    player_cols = ["player_id", "date_of_birth", "position", "sub_position"]
+    player_cols = [
+        "player_id",
+        "name",
+        "date_of_birth",
+        "position",
+        "sub_position",
+        "international_caps",
+        "international_goals",
+    ]
     extras = [c for c in player_cols if c in players.columns]
     out = out.merge(players[extras].drop_duplicates("player_id"), on="player_id", how="left")
     if "date_of_birth" in out.columns:

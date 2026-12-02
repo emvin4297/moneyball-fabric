@@ -7,7 +7,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, r2_score
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    median_absolute_error,
+    r2_score,
+)
 
 from moneyball_fabric.features import design_matrix
 
@@ -158,10 +163,16 @@ def train_tree(
 
 
 def log_split_metrics(y_log_true: np.ndarray, y_log_pred: np.ndarray) -> dict[str, float]:
+    y_log_true = np.asarray(y_log_true, dtype="float64")
+    y_log_pred = np.asarray(y_log_pred, dtype="float64")
+    mask = np.isfinite(y_log_true) & np.isfinite(y_log_pred)
+    y_log_true, y_log_pred = y_log_true[mask], y_log_pred[mask]
     y_true_eur = np.exp(y_log_true)
     y_pred_eur = np.exp(y_log_pred)
     return {
-        "mae_eur": float(mean_absolute_error(y_true_eur, y_pred_eur)),
-        "r2_log": float(r2_score(y_log_true, y_log_pred)),
         "n_rows": float(len(y_log_true)),
+        "r2_log": float(r2_score(y_log_true, y_log_pred)),
+        "rmse_log": float(np.sqrt(mean_squared_error(y_log_true, y_log_pred))),
+        "mae_eur": float(mean_absolute_error(y_true_eur, y_pred_eur)),
+        "medae_eur": float(median_absolute_error(y_true_eur, y_pred_eur)),
     }

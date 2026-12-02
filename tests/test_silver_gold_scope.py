@@ -33,3 +33,8 @@ def test_gold_star_schema_tables(bronze):
     assert gold["dim_club"]["club_id"].is_unique
     assert "is_incomplete_summer_2026" in gold["fact_transfer"].columns
     assert gold["fact_player_season_stats"]["goals_per90"].notna().any()
+    from_ids = set(gold["fact_transfer"]["from_club_id"].dropna().astype("int64"))
+    to_ids = set(gold["fact_transfer"]["to_club_id"].dropna().astype("int64"))
+    club_ids = set(gold["dim_club"]["club_id"].dropna().astype("int64"))
+    assert from_ids <= club_ids
+    assert to_ids <= club_ids

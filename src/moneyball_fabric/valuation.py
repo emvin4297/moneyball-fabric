@@ -73,6 +73,7 @@ def build_fair_value_table(
     ols_log_std: float,
     tree_log_std: float,
     model_version: str,
+    compute_shap: bool = True,
 ) -> pd.DataFrame:
     work = featured.copy().reset_index(drop=True)
     work["fair_value_ols_eur"] = ols_result.predict_eur(work)
@@ -87,8 +88,9 @@ def build_fair_value_table(
         std=tree_log_std,
         prefix="tree",
     )
-    drivers = tree_result.explain(work, k=3).reset_index(drop=True)
-    work = pd.concat([work, drivers], axis=1)
+    if compute_shap:
+        drivers = tree_result.explain(work, k=3).reset_index(drop=True)
+        work = pd.concat([work, drivers], axis=1)
     work["undervalued_zscore"] = work["undervalued_zscore_tree"]
     work["model_version"] = model_version
     work["tree_backend"] = tree_result.backend
@@ -103,6 +105,9 @@ def build_fair_value_table(
         "league",
         "position",
         "age",
+        "minutes_lag",
+        "goals_per90_lag",
+        "name",
         "market_value_in_eur",
         "fair_value_ols_eur",
         "fair_value_tree_eur",
@@ -146,18 +151,27 @@ def evaluate_paid_transfers(
     paid["transfer_date"] = pd.to_datetime(paid["transfer_date"], errors="coerce").astype(
         "datetime64[ns]"
     )
+    paid = paid.dropna(subset=["transfer_date", "player_id"])
+    paid["player_id"] = pd.to_numeric(paid["player_id"], errors="coerce")
+    paid = paid.dropna(subset=["player_id"])
+    paid["player_id"] = paid["player_id"].astype("int64")
 
     fv = fair_values.copy()
     date_col = "date" if "date" in fv.columns else "valuation_date"
     fv["valuation_date"] = pd.to_datetime(fv[date_col], errors="coerce").astype("datetime64[ns]")
-    fv = fv.sort_values(["player_id", "valuation_date"])
+    fv["player_id"] = pd.to_numeric(fv["player_id"], errors="coerce")
+    fv = fv.dropna(subset=["player_id", "valuation_date"])
+    fv["player_id"] = fv["player_id"].astype("int64")
 
-    fv_slim = (
-        fv[["player_id", "valuation_date", fair_col, "market_value_in_eur", "model_version"]]
-        .rename(columns={"market_value_in_eur": "market_value_at_model"})
-        .sort_values(["player_id", "valuation_date"])
-    )
-    paid = paid.sort_values(["player_id", "transfer_date"])
+    keep_fv = ["player_id", "valuation_date", fair_col]
+    if "market_value_in_eur" in fv.columns:
+        keep_fv.append("market_value_in_eur")
+    if "model_version" in fv.columns:
+        keep_fv.append("model_version")
+    fv_slim = fv[keep_fv].rename(columns={"market_value_in_eur": "market_value_at_model"})
+    # pandas 3.x merge_asof requires the on-key to be globally sorted (not only within `by`).
+    fv_slim = fv_slim.sort_values("valuation_date", kind="mergesort")
+    paid = paid.sort_values("transfer_date", kind="mergesort")
     merged = pd.merge_asof(
         paid,
         fv_slim,
@@ -165,6 +179,7 @@ def evaluate_paid_transfers(
         right_on="valuation_date",
         by="player_id",
         direction="backward",
+        allow_exact_matches=True,
     )
     merged = merged.dropna(subset=[fair_col, "transfer_fee"])
     merged["date_key"] = pd.to_numeric(
@@ -197,7 +212,9 @@ def diagnostics_rows(
         "split_name": split_name,
         "n_rows": int(metrics["n_rows"]),
         "mae_eur": metrics["mae_eur"],
+        "medae_eur": metrics["medae_eur"],
         "r2_log": metrics["r2_log"],
+        "rmse_log": metrics["rmse_log"],
     }
     if extra:
         row.update(extra)

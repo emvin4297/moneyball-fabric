@@ -35,9 +35,26 @@ class OLSResult:
     n_obs: int
     r2: float
     r2_adj: float
+    position_levels: tuple[str, ...] = ()
+    league_levels: tuple[str, ...] = ()
+
+    def _align_frame(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Map unseen position/league levels to the training reference so predict() is defined."""
+        out = frame.copy()
+        if self.position_levels:
+            out["position"] = out["position"].where(
+                out["position"].isin(self.position_levels), OLS_REFERENCE_POSITION
+            )
+        if self.league_levels:
+            out["league"] = out["league"].where(
+                out["league"].isin(self.league_levels), OLS_REFERENCE_LEAGUE
+            )
+        out["position"] = out["position"].fillna(OLS_REFERENCE_POSITION)
+        out["league"] = out["league"].fillna(OLS_REFERENCE_LEAGUE)
+        return out
 
     def predict_log(self, frame: pd.DataFrame) -> np.ndarray:
-        return np.asarray(self.model.predict(frame), dtype="float64")
+        return np.asarray(self.model.predict(self._align_frame(frame)), dtype="float64")
 
     def predict_eur(self, frame: pd.DataFrame) -> np.ndarray:
         return np.exp(self.predict_log(frame))
@@ -120,6 +137,8 @@ def train_ols(train: pd.DataFrame, formula: str = OLS_FORMULA) -> OLSResult:
         n_obs=int(fitted.nobs),
         r2=float(fitted.rsquared),
         r2_adj=float(fitted.rsquared_adj),
+        position_levels=tuple(sorted(work["position"].dropna().astype(str).unique())),
+        league_levels=tuple(sorted(work["league"].dropna().astype(str).unique())),
     )
 
 
@@ -137,6 +156,8 @@ def ols_mlflow_payload(result: OLSResult) -> dict[str, Any]:
             "r2_log_train": result.r2,
             "r2_log_adj_train": result.r2_adj,
             "peak_age": result.peak_age if result.peak_age is not None else float("nan"),
+            "age_coefficient": float(result.model.params.get("age", float("nan"))),
+            "age_sq_coefficient": float(result.model.params.get("age_sq", float("nan"))),
         },
         "artifacts": {
             "coefficients": result.coefficients,

@@ -134,6 +134,8 @@ def build_dim_club(clubs: pd.DataFrame) -> pd.DataFrame:
         "domestic_competition_id", pd.Series(index=out.index, dtype="object")
     ).map(TOP5_LEAGUES)
     out["is_top5_club"] = out["domestic_competition_id"].isin(TOP5_COMPETITION_IDS)
+    if "is_stub_club" not in out.columns:
+        out["is_stub_club"] = False
     return out
 
 
@@ -241,6 +243,41 @@ def build_fact_player_season_stats(season_stats: pd.DataFrame) -> pd.DataFrame:
     return out[[c for c in keep if c in out.columns]].copy()
 
 
+def _referenced_ids(frame: pd.DataFrame, columns: tuple[str, ...]) -> set:
+    ids: set = set()
+    for col in columns:
+        if col in frame.columns:
+            ids.update(pd.to_numeric(frame[col], errors="coerce").dropna().astype("int64").tolist())
+    return ids
+
+
+def _stub_clubs_from_transfers(transfers: pd.DataFrame, existing_ids: set) -> pd.DataFrame:
+    """Synthesize dim_club rows for counterpart clubs missing from the clubs extract.
+
+    Transfermarkt's clubs table is a curated subset (~790). Transfers still reference
+    thousands of other clubs plus sentinels such as 515 Without Club and 123 Retired.
+    """
+    parts = []
+    for id_col, name_col in (("from_club_id", "from_club_name"), ("to_club_id", "to_club_name")):
+        if id_col not in transfers.columns:
+            continue
+        part = transfers[[id_col]].copy()
+        part["club_id"] = pd.to_numeric(part[id_col], errors="coerce")
+        part["name"] = transfers[name_col] if name_col in transfers.columns else None
+        parts.append(part[["club_id", "name"]])
+    if not parts:
+        return pd.DataFrame(columns=["club_id", "name", "is_stub_club", "is_top5_club"])
+    extra = pd.concat(parts, ignore_index=True).dropna(subset=["club_id"])
+    extra["club_id"] = extra["club_id"].astype("int64")
+    extra = extra[~extra["club_id"].isin(existing_ids)]
+    extra = extra.drop_duplicates("club_id", keep="first")
+    extra["is_stub_club"] = True
+    extra["is_top5_club"] = False
+    extra["domestic_competition_id"] = pd.NA
+    extra["league_name"] = pd.NA
+    return extra
+
+
 def build_gold_star_schema(silver: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     dim_date = build_dim_date()
     seasons_present = []
@@ -249,15 +286,53 @@ def build_gold_star_schema(silver: dict[str, pd.DataFrame]) -> dict[str, pd.Data
             seasons_present.extend(pd.to_numeric(silver[key]["season"], errors="coerce").dropna().tolist())
     min_season = int(min(seasons_present)) if seasons_present else 2004
     max_season = int(max(seasons_present)) if seasons_present else 2026
+
+    fact_valuation = build_fact_player_valuation(silver["silver_player_valuations"])
+    fact_transfer = build_fact_transfer(silver["silver_transfers"])
+    fact_stats = build_fact_player_season_stats(silver["silver_player_season_stats"])
+
+    # Include counterpart clubs on Top-5 transfers (e.g. Championship → Premier League)
+    # plus stub rows for IDs that are not in the curated clubs extract.
+    clubs_source = silver.get("silver_clubs_all", silver["silver_clubs"])
+    dim_club = build_dim_club(clubs_source)
+    needed_clubs = (
+        _referenced_ids(fact_valuation, ("club_id",))
+        | _referenced_ids(fact_stats, ("club_id",))
+        | _referenced_ids(fact_transfer, ("from_club_id", "to_club_id"))
+    )
+    existing_ids = set(
+        pd.to_numeric(dim_club["club_id"], errors="coerce").dropna().astype("int64")
+    )
+    stubs = _stub_clubs_from_transfers(fact_transfer, existing_ids)
+    if not stubs.empty:
+        dim_club = pd.concat([dim_club, stubs], ignore_index=True, sort=False)
+    if needed_clubs:
+        dim_club = dim_club[
+            dim_club["club_id"].isin(needed_clubs) | dim_club["is_top5_club"].fillna(False)
+        ].copy()
+    dim_club = dim_club.drop_duplicates("club_id", keep="first")
+
+    competitions_source = silver.get("silver_competitions_all", silver["silver_competitions"])
+    dim_competition = build_dim_competition(competitions_source)
+    needed_comps = set(fact_valuation["competition_id"].dropna().astype(str)) | set(
+        fact_stats["competition_id"].dropna().astype(str)
+    )
+    if "from_competition_id" in fact_transfer.columns:
+        needed_comps |= set(fact_transfer["from_competition_id"].dropna().astype(str))
+    if "to_competition_id" in fact_transfer.columns:
+        needed_comps |= set(fact_transfer["to_competition_id"].dropna().astype(str))
+    if needed_comps:
+        dim_competition = dim_competition[dim_competition["competition_id"].isin(needed_comps)].copy()
+
     return {
         "dim_player": build_dim_player(silver["silver_players"]),
-        "dim_club": build_dim_club(silver["silver_clubs"]),
-        "dim_competition": build_dim_competition(silver["silver_competitions"]),
+        "dim_club": dim_club,
+        "dim_competition": dim_competition,
         "dim_season": build_dim_season(min_season=min(2004, min_season), max_season=max(2026, max_season)),
         "dim_date": dim_date,
-        "fact_player_valuation": build_fact_player_valuation(silver["silver_player_valuations"]),
-        "fact_transfer": build_fact_transfer(silver["silver_transfers"]),
-        "fact_player_season_stats": build_fact_player_season_stats(silver["silver_player_season_stats"]),
+        "fact_player_valuation": fact_valuation,
+        "fact_transfer": fact_transfer,
+        "fact_player_season_stats": fact_stats,
     }
 
 

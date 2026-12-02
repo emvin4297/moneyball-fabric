@@ -33,6 +33,32 @@ def test_gap_pct_undefined_for_zero_market():
     assert np.isnan(valuation_gap_pct(np.array([0.0]), np.array([10.0]))[0])
 
 
+def test_paid_transfer_asof_when_dates_are_not_ordered_by_player():
+    """pandas 3 requires the as-of key to be globally sorted, not only within `by`."""
+    fair = pd.DataFrame(
+        {
+            "player_id": [2, 1],
+            "date": pd.to_datetime(["2024-01-01", "2023-06-01"]),
+            "fair_value_tree_eur": [8_000_000.0, 5_000_000.0],
+            "market_value_in_eur": [7_000_000.0, 4_000_000.0],
+            "model_version": ["t", "t"],
+        }
+    )
+    transfers = pd.DataFrame(
+        {
+            "player_id": [1, 2],
+            "transfer_date": pd.to_datetime(["2023-07-01", "2024-02-01"]),
+            "transfer_fee": [4_500_000.0, 9_000_000.0],
+            "fee_class": ["paid", "paid"],
+        }
+    )
+    paid = evaluate_paid_transfers(transfers, fair)
+    assert len(paid) == 2
+    by_player = paid.set_index("player_id")
+    assert by_player.loc[1, "fair_value_tree_eur"] == 5_000_000.0
+    assert by_player.loc[2, "fair_value_tree_eur"] == 8_000_000.0
+
+
 def test_fair_value_table_and_paid_transfer_eval():
     population = make_ols_population(n_per_season=100, noise=0.08, seed=11)
     splits = temporal_split(population)
