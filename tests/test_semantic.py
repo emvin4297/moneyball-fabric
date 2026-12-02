@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from moneyball_fabric.dax import ALL_MEASURES, CALCULATION_GROUP
+from moneyball_fabric.dax import ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
 from moneyball_fabric.report import build_showcase_report
 from moneyball_fabric.semantic import (
     REQUIRED_DIRECT_LAKE_TABLES,
@@ -279,6 +279,10 @@ def test_apply_relationships_skips_missing_columns_until_framed():
     assert out["relationships_skipped_missing_columns"]
 
 
+def test_star_relationships_skip_career_club_id():
+    assert ("fact_player_career", "club_id", "dim_club", "club_id", True) not in STAR_RELATIONSHIPS
+
+
 def test_apply_relationships_adds_when_keys_exist():
     dim = _Table("dim_player", columns=("player_id",))
     season = _Table("dim_season", columns=("season",))
@@ -311,16 +315,22 @@ def test_upsert_relocates_sprint_measures_onto_fair_value():
 
 
 def test_harden_model_hides_keys_and_sets_summarize_none():
-    fact = _Table("fact_transfers_roi", columns=("player_id", "to_club_id", "roi_12m_pct", "transfer_fee"))
+    fact = _Table(
+        "fact_transfers_roi",
+        columns=("player_id", "to_club_id", "roi_12m_pct", "transfer_fee", "target_name"),
+    )
     fact.Columns[2].DataType = "Double"
     fact.Columns[3].DataType = "Double"
+    fact.Columns[4].DataType = "String"
     tom = _Tom([fact])
     stats = harden_model(tom)["hardening"]
     assert fact.Columns[0].IsHidden is True
     assert fact.Columns[1].IsHidden is True
     assert fact.Columns[0].SummarizeBy == "None"
+    assert fact.Columns[4].SummarizeBy == "None"
+    assert fact.Columns[4].IsHidden is False
     assert stats["hidden"] >= 2
-    assert stats["summarize_none"] >= 2
+    assert stats["summarize_none"] >= 3
     assert fact.Description
 
 
@@ -510,7 +520,7 @@ def test_report_refs_bind_to_live_measure_table():
                 "shap_driver_3",
             },
             "fact_player_valuation_history": {"date", "market_value_in_eur", "player_id"},
-            "fact_age_curve_point": {"age", "position"},
+            "fact_age_curve_point": {"age", "position", "predicted_mv_eur"},
             "fact_player_similarity": {
                 "similarity_score",
                 "fair_value_gap_eur",

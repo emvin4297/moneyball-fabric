@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from moneyball_fabric.config import SHOWCASE_REPORT_PAGES, THEME_REQUIRED_HEX
 from moneyball_fabric.dax import ALL_MEASURES, CORE_MEASURES, SPRINT_MEASURES
 from moneyball_fabric.report import (
@@ -127,22 +129,22 @@ def test_apply_dark_first_theme_without_apply_report_theme_uses_definition():
     calls = []
 
     class Report:
+        def __init__(self):
+            self.parts = [
+                {
+                    "path": "report.json",
+                    "payload": "e30=",
+                    "payloadType": "InlineBase64",
+                }
+            ]
+
         def get_report_definition(self, **kwargs):
             calls.append(("get", kwargs))
-            return {
-                "definition": {
-                    "parts": [
-                        {
-                            "path": "report.json",
-                            "payload": "e30=",
-                            "payloadType": "InlineBase64",
-                        }
-                    ]
-                }
-            }
+            return {"definition": {"parts": list(self.parts)}}
 
         def update_report_definition(self, **kwargs):
             calls.append(("update", kwargs))
+            self.parts = list(kwargs["definition"]["parts"])
             return True
 
     theme, path = load_dark_first_theme(REPO)
@@ -164,14 +166,74 @@ def test_apply_dark_first_theme_without_apply_report_theme_uses_definition():
     assert not any("RegisteredResources/RegisteredResources" in item for item in paths)
 
 
-def test_apply_dark_first_theme_uses_update_with_theme_json():
-    calls = []
+def test_apply_dark_first_theme_uses_fabric_rest_definition():
+    theme, path = load_dark_first_theme(REPO)
+    store = {
+        "parts": [
+            {
+                "path": "report.json",
+                "payload": "e30=",
+                "payloadType": "InlineBase64",
+            }
+        ]
+    }
 
+    class Response:
+        def __init__(self, payload, status_code=200):
+            self._payload = payload
+            self.status_code = status_code
+            self.ok = status_code < 400
+
+        def json(self):
+            return self._payload
+
+    class Fabric:
+        class FabricRestClient:
+            def post(self, url, json=None, lro_wait=False):
+                if "getDefinition" in url:
+                    return Response({"definition": {"parts": list(store["parts"])}})
+                if "updateDefinition" in url:
+                    store["parts"] = list(json["definition"]["parts"])
+                    return Response({})
+                raise AssertionError(url)
+
+        def resolve_workspace_id(self, workspace):
+            return "ws-id"
+
+        def list_reports(self, workspace=None):
+            return pd.DataFrame(
+                [
+                    {
+                        "Name": "Moneyball Fair Value Showcase",
+                        "Id": "3b8cd181-2e04-4451-b842-ce105b73cb06",
+                    }
+                ]
+            )
+
+    out = apply_dark_first_theme(
+        type("Report", (), {})(),
+        report="Moneyball Fair Value Showcase",
+        workspace="ws",
+        theme=theme,
+        theme_path=path,
+        report_json=build_showcase_report(),
+        dataset="Moneyball Fair Value",
+        fabric=Fabric(),
+    )
+    assert out["theme_applied"] is True
+    assert out["theme_method"] == "report_definition"
+    paths = {part["path"] for part in store["parts"]}
+    assert "StaticResources/RegisteredResources/emil-dark-first-theme.json" in paths
+    assert "report.json" in paths
+    assert not any("RegisteredResources/RegisteredResources" in item for item in paths)
+
+
+def test_apply_dark_first_theme_does_not_trust_reportjson_without_theme_part():
     class Report:
         def update_report_from_reportjson(self, **kwargs):
-            calls.append(kwargs)
-            if "theme_json" not in kwargs:
-                raise TypeError("unexpected")
+            return True
+
+        def create_report_from_reportjson(self, **kwargs):
             return True
 
     theme, path = load_dark_first_theme(REPO)
@@ -184,35 +246,17 @@ def test_apply_dark_first_theme_uses_update_with_theme_json():
         report_json=build_showcase_report(),
         dataset="ds",
     )
-    assert out["theme_applied"] is True
-    assert any("theme_json" in item for item in calls)
+    assert out["theme_applied"] is False
 
 
-def test_apply_dark_first_theme_recreates_when_create_accepts_theme_json():
-    calls = []
-
-    class Report:
-        def delete_report(self, **kwargs):
-            calls.append(("delete", kwargs))
-
-        def create_report_from_reportjson(self, **kwargs):
-            calls.append(("create", kwargs))
-            if "theme_json" not in kwargs:
-                raise TypeError("need theme")
-
-    theme, path = load_dark_first_theme(REPO)
-    out = apply_dark_first_theme(
-        Report(),
-        report="r",
-        workspace="ws",
-        theme=theme,
-        theme_path=path,
-        report_json=build_showcase_report(),
-        dataset="ds",
-    )
-    assert out["theme_applied"] is True
-    assert out["theme_method"] == "create_report_from_reportjson"
-    assert any(name == "create" and "theme_json" in kwargs for name, kwargs in calls)
+def test_age_curve_and_roi_visuals_use_related_fact_columns():
+    blob = json.dumps(build_showcase_report())
+    assert "fact_age_curve_point.predicted_mv_eur" in blob
+    assert "fact_age_curve_point.Age-Adjusted Fair Value" not in blob
+    assert "fact_transfers_roi.roi_12m_pct" in blob
+    assert "dim_league_tier.league_name" in blob
+    assert "fact_player_similarity.similar_name" in blob
+    assert "fact_player_similarity.target_name" in blob
 
 
 def test_apply_dark_first_theme_false_when_no_theme_apis():

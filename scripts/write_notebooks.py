@@ -1506,7 +1506,7 @@ NB09 = [
     md(
         """# 09 — Semantic model expansion, calculation group, 8-page report
 
-Bind extended Gold tables into Direct Lake model **Moneyball Fair Value**, add sprint DAX measures and a Metric Switcher calculation group (TOM), rebuild **Moneyball Fair Value Showcase** to 8 pages via `update_report_from_reportjson`, re-apply the Dark-First theme, and rerun BPA / VertiPaq / fallback.
+Bind extended Gold tables into Direct Lake model **Moneyball Fair Value**, add sprint DAX measures and a Metric Switcher calculation group (TOM), rebuild **Moneyball Fair Value Showcase** to 8 pages, upload Dark-First as a report definition part, and rerun BPA / VertiPaq / fallback.
 
 Live-only numbers (BPA after, VertiPaq after, fallback after) are written at runtime — never invented. Outside Fabric this notebook records `skipped_not_fabric`."""
     ),
@@ -1768,32 +1768,6 @@ if is_fabric() or spark is not None:
             print("REPORT MISSING REFS", missing_refs[:20])
         report_pages = len(report_json["sections"])
         theme_json, theme_path = load_dark_first_theme(REPO_ROOT)
-        report_json = attach_theme_to_reportjson(report_json, theme_json)
-        existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
-        try:
-            if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
-                try:
-                    sl_report.update_report_from_reportjson(
-                        report=SHOWCASE_REPORT,
-                        report_json=report_json,
-                        workspace=WORKSPACE,
-                        theme_json=theme_json,
-                    )
-                except TypeError:
-                    sl_report.update_report_from_reportjson(
-                        report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE
-                    )
-            else:
-                sl_report.create_report_from_reportjson(
-                    report=SHOWCASE_REPORT,
-                    dataset=DATASET,
-                    report_json=report_json,
-                    theme_json=theme_json,
-                    workspace=WORKSPACE,
-                )
-        except Exception as exc:
-            tom_summary["report_update_error"] = f"{type(exc).__name__}: {exc}"
-            print("REPORT UPDATE ERROR", tom_summary["report_update_error"])
         theme_result = apply_dark_first_theme(
             sl_report,
             report=SHOWCASE_REPORT,

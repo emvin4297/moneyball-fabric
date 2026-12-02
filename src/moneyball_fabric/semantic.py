@@ -1071,6 +1071,17 @@ def add_tom_data_column(
     if column_name.lower() in existing:
         return "present"
     fn = getattr(tom, "add_data_column", None)
+
+    def _finish_added() -> str:
+        for existing_col in getattr(table, "Columns", []) or []:
+            if str(getattr(existing_col, "Name", "")) == column_name:
+                try:
+                    existing_col.SummarizeBy = "None"
+                except Exception:
+                    pass
+                break
+        return "added"
+
     if callable(fn):
         attempts = [
             {
@@ -1089,7 +1100,7 @@ def add_tom_data_column(
         for kwargs in attempts:
             try:
                 fn(**kwargs)
-                return "added"
+                return _finish_added()
             except TypeError:
                 continue
             except Exception as exc:
@@ -1098,11 +1109,10 @@ def add_tom_data_column(
                 break
         try:
             fn(table.Name, column_name, source_column, data_type)
-            return "added"
+            return _finish_added()
         except Exception as exc:
             if "already" in str(exc).lower():
                 return "present"
-            pass
     col = _make_data_column(
         table, column_name=column_name, source_column=source_column, data_type=data_type
     )
@@ -1620,7 +1630,7 @@ def harden_model(tom: Any) -> dict[str, Any]:
             protected = logical in PROTECTED_TABLES or (logical, c) in PROTECTED_COLS or (t, c) in PROTECTED_COLS
             dtype = str(getattr(col, "DataType", ""))
             is_num = dtype in NUMERIC_TYPES or "int" in dtype.lower() or "double" in dtype.lower() or "decimal" in dtype.lower()
-            if is_num and _set_summarize_none(col):
+            if _set_summarize_none(col):
                 stats["summarize_none"] += 1
             hide = (not protected) and _is_key_name(c)
             if hide and _set_attr(col, "IsHidden", True):

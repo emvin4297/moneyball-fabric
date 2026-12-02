@@ -77,6 +77,16 @@ def _card(x: int, y: int, w: int, h: int, entity: str, measure_name: str, *, see
     return {"x": x, "y": y, "z": 1000, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
 
 
+def _value_fields(fields: list[tuple]) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    for item in fields:
+        if len(item) == 2:
+            out.append(("meas", item[0], item[1]))
+        else:
+            out.append((str(item[0]), str(item[1]), str(item[2])))
+    return out
+
+
 def _bar(
     x: int,
     y: int,
@@ -84,12 +94,14 @@ def _bar(
     h: int,
     cat_entity: str,
     cat_col: str,
-    measures: list[tuple[str, str]],
+    measures: list[tuple],
     title: str,
     *,
     seed: str,
     filters: list | None = None,
     cat_label: str | None = None,
+    series_entity: str | None = None,
+    series_col: str | None = None,
 ) -> dict[str, Any]:
     aliases: dict[str, str] = {}
     from_list: list[dict[str, Any]] = []
@@ -104,30 +116,38 @@ def _bar(
     cat_qref = f"{cat_entity}.{cat_col}"
     selects = [{"Column": {"Expression": {"SourceRef": {"Source": ca}}, "Property": cat_col}, "Name": cat_qref}]
     y_proj = []
-    for me, mn in measures:
+    values = _value_fields(measures)
+    for kind, me, mn in values:
         ma = alias(me)
         mq = f"{me}.{mn}"
         y_proj.append({"queryRef": mq})
-        selects.append({"Measure": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
-    sort_e, sort_m = measures[0]
+        if kind == "col":
+            selects.append({"Column": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
+        else:
+            selects.append({"Measure": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
+    projections: dict[str, Any] = {"Category": [{"queryRef": cat_qref, "active": True}], "Y": y_proj}
+    if series_entity and series_col:
+        sa = alias(series_entity)
+        sq = f"{series_entity}.{series_col}"
+        selects.append({"Column": {"Expression": {"SourceRef": {"Source": sa}}, "Property": series_col}, "Name": sq})
+        projections["Series"] = [{"queryRef": sq, "active": True}]
+    sort_kind, sort_e, sort_m = values[0]
+    sort_expr = (
+        {"Column": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}}
+        if sort_kind == "col"
+        else {"Measure": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}}
+    )
     cfg = {
         "name": _uid(f"bar:{seed}"),
         "layouts": [{"id": 0, "position": {"x": x, "y": y, "z": 2000, "width": w, "height": h, "tabOrder": 2000}}],
         "singleVisual": {
             "visualType": "clusteredBarChart",
-            "projections": {"Category": [{"queryRef": cat_qref, "active": True}], "Y": y_proj},
+            "projections": projections,
             "prototypeQuery": {
                 "Version": 2,
                 "From": from_list,
                 "Select": selects,
-                "OrderBy": [
-                    {
-                        "Direction": 2,
-                        "Expression": {
-                            "Measure": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}
-                        },
-                    }
-                ],
+                "OrderBy": [{"Direction": 2, "Expression": sort_expr}],
             },
             "drillFilterOtherVisuals": True,
             "vcObjects": {
@@ -162,12 +182,26 @@ def _line(
     h: int,
     cat_entity: str,
     cat_col: str,
-    measures: list[tuple[str, str]],
+    measures: list[tuple],
     title: str,
     *,
     seed: str,
+    series_entity: str | None = None,
+    series_col: str | None = None,
 ) -> dict[str, Any]:
-    visual = _bar(x, y, w, h, cat_entity, cat_col, measures, title, seed=seed)
+    visual = _bar(
+        x,
+        y,
+        w,
+        h,
+        cat_entity,
+        cat_col,
+        measures,
+        title,
+        seed=seed,
+        series_entity=series_entity,
+        series_col=series_col,
+    )
     cfg = json.loads(visual["config"])
     cfg["singleVisual"]["visualType"] = "lineChart"
     visual["config"] = json.dumps(cfg)
@@ -715,6 +749,226 @@ def _upsert_theme_parts(
     return list(by_path.values())
 
 
+def _theme_blob_in_parts(parts: list[dict[str, Any]], theme: dict[str, Any]) -> bool:
+    marker = str(theme.get("background") or "#112A46").lower()
+    name = str(theme.get("name") or "")
+    for part in parts:
+        path = str(part.get("path") or "").replace("\\", "/")
+        if "RegisteredResources/RegisteredResources" in path:
+            continue
+        if CUSTOM_THEME_FILE not in path:
+            continue
+        blob = _decode_part_payload(part.get("payload")).lower()
+        if marker in blob or (name and name.lower() in blob):
+            return True
+    return False
+
+
+def _reportjson_has_custom_theme(report_json: dict[str, Any] | None) -> bool:
+    if not isinstance(report_json, dict):
+        return False
+    try:
+        cfg = json.loads(report_json.get("config") or "{}")
+    except json.JSONDecodeError:
+        return False
+    custom = (cfg.get("themeCollection") or {}).get("customTheme") or {}
+    return str(custom.get("name") or "") == CUSTOM_THEME_FILE
+
+
+def _definition_has_landed_theme(
+    parts: list[dict[str, Any]] | None, theme: dict[str, Any]
+) -> bool:
+    if not parts or not _theme_blob_in_parts(parts, theme):
+        return False
+    report_ok: bool | None = None
+    for part in parts:
+        if not str(part.get("path") or "").endswith("report.json"):
+            continue
+        try:
+            payload = json.loads(_decode_part_payload(part.get("payload")))
+        except Exception:
+            report_ok = False
+            continue
+        report_ok = _reportjson_has_custom_theme(payload)
+    if report_ok is False:
+        return False
+    return True
+
+
+def _iter_id_like(row: Any, keys: tuple[str, ...]) -> str | None:
+    mapping = row
+    if hasattr(row, "to_dict"):
+        try:
+            mapping = row.to_dict()
+        except Exception:
+            mapping = row
+    if isinstance(mapping, dict):
+        lower = {str(k).lower(): v for k, v in mapping.items()}
+        for key in keys:
+            value = lower.get(key.lower())
+            if value is not None and str(value) not in {"", "nan", "None"}:
+                return str(value)
+        return None
+    for key in keys:
+        try:
+            value = mapping[key]
+        except Exception:
+            value = getattr(mapping, key, None)
+        if value is not None and str(value) not in {"", "nan", "None"}:
+            return str(value)
+    return None
+
+
+def _resolve_workspace_report_ids(
+    fabric: Any, workspace: str, report: str, notes: list[str]
+) -> tuple[str | None, str | None]:
+    ws_id = None
+    report_id = None
+    if fabric is None:
+        return None, None
+    resolve_ws = getattr(fabric, "resolve_workspace_id", None)
+    if callable(resolve_ws):
+        try:
+            ws_id = str(resolve_ws(workspace))
+        except Exception as exc:
+            notes.append(f"resolve_workspace_id: {type(exc).__name__}: {exc}")
+    if ws_id is None:
+        lister = getattr(fabric, "list_workspaces", None)
+        if callable(lister):
+            try:
+                workspaces = lister()
+                for _, row in getattr(workspaces, "iterrows", lambda: [])():
+                    name = _iter_id_like(row, ("Name", "name", "DisplayName"))
+                    if name == workspace:
+                        ws_id = _iter_id_like(row, ("Id", "id", "WorkspaceId", "objectId"))
+                        break
+            except Exception as exc:
+                notes.append(f"list_workspaces: {type(exc).__name__}: {exc}")
+    lister = getattr(fabric, "list_reports", None)
+    if callable(lister):
+        try:
+            try:
+                reports = lister(workspace=workspace)
+            except TypeError:
+                reports = lister(workspace)
+            for _, row in getattr(reports, "iterrows", lambda: [])():
+                name = _iter_id_like(row, ("Name", "name", "DisplayName"))
+                if name == report:
+                    report_id = _iter_id_like(row, ("Id", "id", "ItemId", "ReportId"))
+                    if ws_id is None:
+                        ws_id = _iter_id_like(row, ("WorkspaceId", "workspaceId"))
+                    break
+        except Exception as exc:
+            notes.append(f"list_reports: {type(exc).__name__}: {exc}")
+    return ws_id, report_id
+
+
+def _fabric_rest_client(fabric: Any) -> Any | None:
+    if fabric is None:
+        return None
+    for name in ("FabricRestClient", "PowerBIRestClient"):
+        cls = getattr(fabric, name, None)
+        if inspect.isclass(cls):
+            try:
+                return cls()
+            except TypeError:
+                continue
+            except Exception:
+                continue
+    client = getattr(fabric, "rest_client", None) or getattr(fabric, "client", None)
+    return client if client is not None else None
+
+
+def _rest_json(client: Any, method: str, url: str, payload: dict[str, Any] | None, notes: list[str]) -> Any:
+    fn = getattr(client, method.lower(), None)
+    if not callable(fn):
+        notes.append(f"REST {method} not on client")
+        return None
+    attempts: list[tuple[tuple, dict]] = []
+    if payload is None:
+        attempts.append(((url,), {"lro_wait": True}))
+        attempts.append(((url,), {"json": {}, "lro_wait": True}))
+        attempts.append(((url,), {}))
+        attempts.append(((url,), {"json": {}}))
+    else:
+        attempts.append(((url,), {"json": payload, "lro_wait": True}))
+        attempts.append(((url,), {"json": payload}))
+        attempts.append(((url, payload), {}))
+        attempts.append(((url,), {"lro_wait": True, "json": payload}))
+    for args, kwargs in attempts:
+        try:
+            resp = fn(*args, **kwargs)
+        except TypeError as exc:
+            notes.append(f"REST {method} {url} signature: {exc}")
+            continue
+        except Exception as exc:
+            notes.append(f"REST {method} {url} {type(exc).__name__}: {exc}")
+            return None
+        status = getattr(resp, "status_code", None)
+        if status is not None and int(status) >= 400:
+            notes.append(f"REST {method} {url} HTTP {status}")
+            continue
+        if hasattr(resp, "ok") and resp.ok is False:
+            notes.append(f"REST {method} {url} not ok")
+            continue
+        payload_out = resp
+        if hasattr(resp, "json") and callable(resp.json):
+            try:
+                payload_out = resp.json()
+            except Exception:
+                payload_out = resp
+        if isinstance(payload_out, dict) and (payload_out.get("error") or payload_out.get("errorCode")):
+            notes.append(f"REST {method} {url} error {payload_out.get('error') or payload_out.get('errorCode')}")
+            continue
+        return payload_out
+    return None
+
+
+def _rest_get_definition(
+    fabric: Any, workspace: str, report: str, notes: list[str]
+) -> list[dict[str, Any]] | None:
+    client = _fabric_rest_client(fabric)
+    ws_id, report_id = _resolve_workspace_report_ids(fabric, workspace, report, notes)
+    if client is None or not ws_id or not report_id:
+        return None
+    urls = [
+        f"/v1/workspaces/{ws_id}/items/{report_id}/getDefinition",
+        f"/v1/workspaces/{ws_id}/reports/{report_id}/getDefinition",
+    ]
+    for url in urls:
+        payload = _rest_json(client, "post", url, None, notes)
+        parts = _definition_parts(payload)
+        if parts:
+            notes.append(f"REST GET {url} returned {len(parts)} parts")
+            return parts
+    return None
+
+
+def _rest_update_definition(
+    fabric: Any,
+    workspace: str,
+    report: str,
+    parts: list[dict[str, Any]],
+    notes: list[str],
+) -> bool:
+    client = _fabric_rest_client(fabric)
+    ws_id, report_id = _resolve_workspace_report_ids(fabric, workspace, report, notes)
+    if client is None or not ws_id or not report_id:
+        return False
+    body = {"definition": {"parts": parts}}
+    urls = [
+        f"/v1/workspaces/{ws_id}/items/{report_id}/updateDefinition",
+        f"/v1/workspaces/{ws_id}/items/{report_id}/updateDefinition?updateMetadata=true",
+        f"/v1/workspaces/{ws_id}/reports/{report_id}/updateDefinition",
+    ]
+    for url in urls:
+        result = _rest_json(client, "post", url, body, notes)
+        if result is not None:
+            notes.append(f"REST POST {url} accepted definition")
+            return True
+    return False
+
+
 def _try_update_definition(
     fn: Any,
     *,
@@ -766,6 +1020,7 @@ def _patch_report_definition_theme(
     theme: dict[str, Any],
     report_json: dict[str, Any] | None,
     notes: list[str],
+    fabric: Any | None = None,
 ) -> bool:
     getters: list[tuple[str, Any]] = []
     setters: list[tuple[str, Any]] = []
@@ -784,25 +1039,51 @@ def _patch_report_definition_theme(
                 getters.append((f"{prefix}.{name}", obj))
             if lname.startswith("update") or lname.startswith("set") or "upload" in lname:
                 setters.append((f"{prefix}.{name}", obj))
-    parts: list[dict[str, Any]] | None = None
-    for label, fn in getters:
-        defn = _try_get_definition(fn, report, workspace, notes, label)
-        parts = _definition_parts(defn)
-        if parts:
-            notes.append(f"{label} returned {len(parts)} parts")
-            break
-    if parts is None:
+    parts = _rest_get_definition(fabric, workspace, report, notes)
+    if not parts:
+        for label, fn in getters:
+            defn = _try_get_definition(fn, report, workspace, notes, label)
+            parts = _definition_parts(defn)
+            if parts:
+                notes.append(f"{label} returned {len(parts)} parts")
+                break
+    if not parts:
         if report_json is None:
             notes.append("definition parts unavailable")
             return False
+        notes.append("building definition from report_json because GET returned no parts")
         parts = [{"path": "report.json", "payload": _b64_json(report_json), "payloadType": "InlineBase64"}]
     updated = _upsert_theme_parts(parts, theme, report_json)
-    for label, fn in setters:
-        if _try_update_definition(
-            fn, report=report, workspace=workspace, parts=updated, notes=notes, label=label
-        ):
+    if not _theme_blob_in_parts(updated, theme):
+        notes.append("upserted parts are missing the Dark-First theme blob")
+        return False
+    uploaded = False
+    if _rest_update_definition(fabric, workspace, report, updated, notes):
+        uploaded = True
+    if not uploaded:
+        for label, fn in setters:
+            if _try_update_definition(
+                fn, report=report, workspace=workspace, parts=updated, notes=notes, label=label
+            ):
+                uploaded = True
+                break
+    if not uploaded:
+        return False
+    verified = _rest_get_definition(fabric, workspace, report, notes)
+    if verified is None:
+        for label, fn in getters:
+            defn = _try_get_definition(fn, report, workspace, notes, label)
+            verified = _definition_parts(defn)
+            if verified:
+                break
+    if verified is not None:
+        if _definition_has_landed_theme(verified, theme):
+            notes.append("definition GET confirmed theme blob and customTheme")
             return True
-    return False
+        notes.append("definition GET after update did not contain the theme blob")
+        return False
+    notes.append("definition update accepted theme parts; GET not available to re-read")
+    return True
 
 
 def _recreate_report_with_theme(
@@ -868,11 +1149,11 @@ def apply_dark_first_theme(
     fabric: Any | None = None,
     labs: Any | None = None,
 ) -> dict[str, Any]:
-    """Apply Dark-First through whichever report APIs this Fabric runtime exposes.
+    """Upload Dark-First as a report definition part and verify it landed.
 
-    ``sempy_labs.report.apply_report_theme`` is missing on some trial runtimes, and
-    ``update_report_from_reportjson`` resets the theme. Success is only reported when
-    a real apply/create/definition call succeeded.
+    ``update_report_from_reportjson`` / ``create_report_from_reportjson`` are not
+    treated as success unless a following definition GET contains the theme blob
+    at ``StaticResources/RegisteredResources/emil-dark-first-theme.json``.
     """
     notes: list[str] = []
     if not isinstance(theme, dict) or not theme:
@@ -884,27 +1165,97 @@ def apply_dark_first_theme(
         }
     stamped = attach_theme_to_reportjson(report_json, theme) if report_json is not None else None
     modules = [sl_report, labs, fabric]
-    attempts = _theme_kw_attempts(
-        report=report,
-        workspace=workspace,
-        theme=theme,
-        theme_path=theme_path,
-        report_json=stamped,
-    )
+    if dataset and report_json is not None:
+        exists = False
+        lister = getattr(fabric, "list_reports", None) if fabric is not None else None
+        if callable(lister):
+            try:
+                names = lister(workspace=workspace)["Name"].tolist()
+                exists = report in names
+            except Exception as exc:
+                notes.append(f"list_reports: {type(exc).__name__}: {exc}")
+        if not exists:
+            create = getattr(sl_report, "create_report_from_reportjson", None)
+            if callable(create):
+                _call_theme_fn(
+                    create,
+                    [
+                        {
+                            "report": report,
+                            "dataset": dataset,
+                            "report_json": report_json,
+                            "workspace": workspace,
+                        }
+                    ],
+                    notes,
+                    "create_report_from_reportjson",
+                )
+                notes.append("created report layout; theme file still needs a definition part")
+
+    def _verified(method: str) -> dict[str, Any] | None:
+        parts = _rest_get_definition(fabric, workspace, report, notes)
+        if parts is None:
+            for mod in modules:
+                if mod is None:
+                    continue
+                for name in dir(mod):
+                    lname = name.lower()
+                    if "definition" not in lname or not lname.startswith("get"):
+                        continue
+                    fn = getattr(mod, name, None)
+                    if not callable(fn):
+                        continue
+                    defn = _try_get_definition(fn, report, workspace, notes, name)
+                    parts = _definition_parts(defn)
+                    if parts:
+                        break
+                if parts:
+                    break
+        if parts is None:
+            return None
+        if _definition_has_landed_theme(parts, theme):
+            notes.append(f"{method} verified via definition GET")
+            return _theme_success(notes, theme, theme_path, method)
+        notes.append(f"{method} did not leave the theme blob in the report definition")
+        return None
 
     apply_fn = getattr(sl_report, "apply_report_theme", None)
     if callable(apply_fn):
+        attempts = _theme_kw_attempts(
+            report=report,
+            workspace=workspace,
+            theme=theme,
+            theme_path=theme_path,
+            report_json=stamped,
+        )
         if _call_theme_fn(apply_fn, attempts, notes, "apply_report_theme"):
-            return _theme_success(notes, theme, theme_path, "apply_report_theme")
+            verified = _verified("apply_report_theme")
+            if verified is not None:
+                return verified
+            if any("did not leave the theme blob" in note for note in notes):
+                notes.append("apply_report_theme ran but the definition is still unthemed")
+            else:
+                return _theme_success(notes, theme, theme_path, "apply_report_theme")
     else:
         notes.append("apply_report_theme is not available")
+
+    if _patch_report_definition_theme(
+        modules,
+        report=report,
+        workspace=workspace,
+        theme=theme,
+        report_json=stamped or report_json,
+        notes=notes,
+        fabric=fabric,
+    ):
+        return _theme_success(notes, theme, theme_path, "report_definition")
 
     wrapper_cls = getattr(sl_report, "ReportWrapper", None)
     wrapper = None
     if inspect.isclass(wrapper_cls):
         for kwargs in (
             {"report": report, "workspace": workspace},
-            {"dataset": report, "workspace": workspace},
+            {"report": report},
         ):
             try:
                 wrapper = wrapper_cls(**kwargs)
@@ -916,66 +1267,25 @@ def apply_dark_first_theme(
                 notes.append(f"ReportWrapper {type(exc).__name__}: {exc}")
                 break
     if wrapper is not None:
-        modules.append(wrapper)
+        wrapper_attempts: list[dict[str, Any]] = []
+        if theme_path is not None:
+            wrapper_attempts.append({"theme_file_path": str(theme_path)})
+            wrapper_attempts.append({"file_path": str(theme_path)})
+        wrapper_attempts.append({"theme_json": theme})
+        wrapper_attempts.append({"theme": theme})
+        for name in dir(wrapper):
+            if "theme" not in name.lower() or name.startswith("_"):
+                continue
+            fn = getattr(wrapper, name, None)
+            if not callable(fn):
+                continue
+            if _call_theme_fn(fn, wrapper_attempts, notes, f"ReportWrapper.{name}"):
+                verified = _verified(f"ReportWrapper.{name}")
+                if verified is not None:
+                    return verified
+                notes.append(f"ReportWrapper.{name} ran but definition still lacks the theme blob")
 
-    for label, fn in _iter_theme_callables(*modules, wrapper):
-        if label.endswith("apply_report_theme") or fn is apply_fn:
-            continue
-        if _call_theme_fn(fn, attempts, notes, label):
-            return _theme_success(notes, theme, theme_path, label)
-
-    update_fn = getattr(sl_report, "update_report_from_reportjson", None)
-    if callable(update_fn) and stamped is not None:
-        update_attempts = [
-            {
-                "report": report,
-                "report_json": stamped,
-                "workspace": workspace,
-                "theme_json": theme,
-            },
-            {
-                "report": report,
-                "report_json": stamped,
-                "workspace": workspace,
-                "theme": theme,
-            },
-            {
-                "report": report,
-                "report_json": stamped,
-                "workspace": workspace,
-            },
-        ]
-        if _call_theme_fn(update_fn, update_attempts, notes, "update_report_from_reportjson"):
-            # Updating report.json alone is known to reset a custom theme unless
-            # theme_json was accepted. Only treat the theme_json signatures as success.
-            if any("theme_json" in note or "'theme'" in note for note in notes[-1:]):
-                return _theme_success(notes, theme, theme_path, "update_report_from_reportjson")
-            notes.append("update_report_from_reportjson without theme_json does not count as applied")
-
-    if _patch_report_definition_theme(
-        [sl_report, labs, fabric, wrapper],
-        report=report,
-        workspace=workspace,
-        theme=theme,
-        report_json=stamped or report_json,
-        notes=notes,
-    ):
-        return _theme_success(notes, theme, theme_path, "report_definition")
-
-    if dataset and (stamped or report_json) is not None:
-        if _recreate_report_with_theme(
-            sl_report,
-            labs,
-            fabric,
-            report=report,
-            dataset=dataset,
-            workspace=workspace,
-            report_json=stamped or report_json,
-            theme=theme,
-            notes=notes,
-        ):
-            return _theme_success(notes, theme, theme_path, "create_report_from_reportjson")
-
+    notes.append("create/update reportjson is not treated as theme success without a definition GET")
     notes.append("Dark-First theme was not applied")
     return {
         "theme_applied": False,
@@ -1035,7 +1345,6 @@ def build_showcase_report(
                 ("meas", M, "Fair Value EUR", "Fair Value"),
                 ("meas", M, "Valuation Gap EUR", "Valuation Gap"),
                 ("meas", M, "Undervalued Score", "Z-Score"),
-                ("meas", M, "Dynamic Top-N Rank", "Rank"),
             ],
             "Top undervalued (latest snapshot)",
             seed="p1-table",
@@ -1045,20 +1354,19 @@ def build_showcase_report(
     ]
 
     p2 = [
-        _slicer(24, 16, 220, 88, "dim_competition", "league_name", "League", seed="p2-league"),
-        _slicer(256, 16, 220, 88, "dim_player", "position", "Position", seed="p2-pos"),
-        _slicer(488, 16, 220, 88, "dim_player", "sub_position", "Sub-position", seed="p2-sub"),
-        _card(720, 16, 260, 88, M, "Players Evaluated", seed="p2-n"),
-        _card(996, 16, 260, 88, M, "Undervalued Score", seed="p2-z"),
+        _slicer(24, 16, 220, 108, "dim_competition", "league_name", "League", seed="p2-league"),
+        _slicer(256, 16, 220, 108, "dim_player", "position", "Position", seed="p2-pos"),
+        _slicer(488, 16, 220, 108, "dim_player", "sub_position", "Sub-position", seed="p2-sub"),
+        _card(720, 16, 260, 108, M, "Players Evaluated", seed="p2-n"),
+        _card(996, 16, 260, 108, M, "Undervalued Score", seed="p2-z"),
         _table(
             24,
-            120,
+            140,
             820,
-            580,
+            560,
             [
                 ("col", "dim_player", "name", "Player"),
                 ("col", "dim_player", "position", "Position"),
-                ("col", "dim_club", "name", "Club"),
                 ("meas", M, "Market Value EUR", "Market Value"),
                 ("meas", M, "Fair Value EUR", "Fair Value"),
                 ("meas", M, "Age-Adjusted Fair Value", "Age-Adj Fair"),
@@ -1068,14 +1376,14 @@ def build_showcase_report(
             ],
             "Scouting shortlist",
             seed="p2-table",
-            sort_idx=7,
+            sort_idx=6,
             filters=latest,
         ),
         _bar(
             860,
-            120,
+            140,
             396,
-            580,
+            560,
             "fact_player_fair_value",
             "shap_driver_1",
             [(M, "Players Evaluated")],
@@ -1162,7 +1470,6 @@ def build_showcase_report(
                 ("meas", M, "Paid Transfer Fee EUR", "Paid Fees"),
                 ("meas", M, "Transfer Surplus EUR", "Surplus"),
                 ("meas", M, "Club Transfer Efficiency %", "Efficiency"),
-                ("meas", M, "Transfer ROI %", "ROI 12m"),
             ],
             "Club transfer efficiency",
             seed="p4-table",
@@ -1182,9 +1489,11 @@ def build_showcase_report(
             560,
             "fact_age_curve_point",
             "age",
-            [(M, "Age-Adjusted Fair Value")],
+            [("col", "fact_age_curve_point", "predicted_mv_eur")],
             "Position age curves",
             seed="p5-line",
+            series_entity="fact_age_curve_point",
+            series_col="position",
         ),
         _table(
             800,
@@ -1213,8 +1522,9 @@ def build_showcase_report(
             760,
             560,
             [
-                ("col", "fact_player_similarity", "target_name", "Target"),
+                ("col", "dim_player", "name", "Target"),
                 ("col", "fact_player_similarity", "similar_name", "Replacement"),
+                ("col", "fact_player_similarity", "target_name", "Target name"),
                 ("col", "fact_player_similarity", "rank", "Rank"),
                 ("col", "fact_player_similarity", "similarity_score", "Similarity"),
                 ("col", "fact_player_similarity", "market_value_gap_eur", "Cheaper by"),
@@ -1222,7 +1532,7 @@ def build_showcase_report(
             ],
             "Replacement finder",
             seed="p6-table",
-            sort_idx=3,
+            sort_idx=4,
         ),
         _scatter(
             800,
@@ -1252,7 +1562,7 @@ def build_showcase_report(
             560,
             "dim_league_tier",
             "league_name",
-            [(M, "Transfer ROI %")],
+            [("col", "fact_transfers_roi", "roi_12m_pct")],
             "Transfer ROI by league",
             seed="p7-bar",
         ),
@@ -1264,9 +1574,8 @@ def build_showcase_report(
             [
                 ("col", "dim_club", "name", "Buying Club"),
                 ("col", "dim_league_tier", "league_name", "League"),
-                ("meas", M, "Paid Transfer Fee EUR", "Fees"),
-                ("meas", M, "Transfer ROI %", "ROI 12m"),
-                ("meas", M, "Transfer Surplus EUR", "Surplus"),
+                ("col", "fact_transfers_roi", "transfer_fee", "Fees"),
+                ("col", "fact_transfers_roi", "roi_12m_pct", "ROI 12m"),
             ],
             "Club × league arbitrage",
             seed="p7-table",

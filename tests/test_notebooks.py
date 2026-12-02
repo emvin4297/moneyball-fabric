@@ -175,7 +175,6 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "align_frame_to_existing_table" in code07
     assert "paid_transfer_mae_eur" in code07 or "FACT_MODEL_DIAGNOSTICS_COLUMNS" in code07
     code09 = _notebook_code("09_semantic_model_expansion.ipynb")
-    assert "update_report_from_reportjson" in code09
     assert "Metric Switcher" in code09
     assert "build_showcase_report" in code09
     assert "upsert_calculation_group" in code09
