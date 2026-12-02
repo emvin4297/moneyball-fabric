@@ -1549,6 +1549,7 @@ from moneyball_fabric.semantic import (
     add_tables_via_labs,
     apply_relationships,
     catalog_from_tom,
+    ensure_tom_columns_from_delta,
     fallback_table_count,
     harden_model,
     logical_table_name,
@@ -1667,7 +1668,7 @@ if is_fabric() or spark is not None:
             reframe = reframe_unframed_entity_tables(tom, spark)
             tom_summary["reframe"] = reframe
             print("REFRAME", reframe)
-        if reframe.get("rebound_partitions"):
+        if reframe.get("rebound_partitions") or reframe.get("columns_added"):
             try:
                 tom_summary["refresh_reframe"] = wait_for_model_refresh(
                     labs, fabric, dataset=DATASET, workspace=WORKSPACE, trigger=True
@@ -1678,6 +1679,9 @@ if is_fabric() or spark is not None:
                 print("REFRESH REFRAME ERROR", tom_summary["refresh_reframe"])
 
         with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            column_sync = ensure_tom_columns_from_delta(tom, spark)
+            tom_summary["column_sync"] = column_sync
+            print("TOM COLUMNS FROM DELTA", column_sync)
             rel_stats = apply_relationships(tom, STAR_RELATIONSHIPS)
             tom_summary.update(rel_stats)
             print(
@@ -1766,26 +1770,30 @@ if is_fabric() or spark is not None:
         theme_json, theme_path = load_dark_first_theme(REPO_ROOT)
         report_json = attach_theme_to_reportjson(report_json, theme_json)
         existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
-        if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
-            try:
-                sl_report.update_report_from_reportjson(
+        try:
+            if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
+                try:
+                    sl_report.update_report_from_reportjson(
+                        report=SHOWCASE_REPORT,
+                        report_json=report_json,
+                        workspace=WORKSPACE,
+                        theme_json=theme_json,
+                    )
+                except TypeError:
+                    sl_report.update_report_from_reportjson(
+                        report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE
+                    )
+            else:
+                sl_report.create_report_from_reportjson(
                     report=SHOWCASE_REPORT,
+                    dataset=DATASET,
                     report_json=report_json,
-                    workspace=WORKSPACE,
                     theme_json=theme_json,
+                    workspace=WORKSPACE,
                 )
-            except TypeError:
-                sl_report.update_report_from_reportjson(
-                    report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE
-                )
-        else:
-            sl_report.create_report_from_reportjson(
-                report=SHOWCASE_REPORT,
-                dataset=DATASET,
-                report_json=report_json,
-                theme_json=theme_json,
-                workspace=WORKSPACE,
-            )
+        except Exception as exc:
+            tom_summary["report_update_error"] = f"{type(exc).__name__}: {exc}"
+            print("REPORT UPDATE ERROR", tom_summary["report_update_error"])
         theme_result = apply_dark_first_theme(
             sl_report,
             report=SHOWCASE_REPORT,
@@ -1800,7 +1808,9 @@ if is_fabric() or spark is not None:
         theme_applied = bool(theme_result.get("theme_applied"))
         tom_summary["theme"] = theme_result
         print("THEME", theme_result)
-        tom_summary["report_status"] = "updated"
+        tom_summary["report_status"] = "updated" if theme_applied else "error"
+        if not theme_applied:
+            tom_summary["report_error"] = theme_result.get("theme_notes") or "theme was not applied"
         print("REPORT PAGES", report_pages, "theme_applied", theme_applied)
     except Exception as exc:
         tom_summary["report_status"] = "error"

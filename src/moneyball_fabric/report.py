@@ -444,8 +444,10 @@ def load_dark_first_theme(repo_root: Path | str | None = None) -> tuple[dict[str
 
 
 CUSTOM_THEME_FILE = "emil-dark-first-theme.json"
+REGISTERED_THEME_ITEM_PATH = CUSTOM_THEME_FILE
+REGISTERED_THEME_DEFINITION_PATH = f"StaticResources/RegisteredResources/{CUSTOM_THEME_FILE}"
 THEME_DEFINITION_PATHS: tuple[str, ...] = (
-    f"StaticResources/RegisteredResources/{CUSTOM_THEME_FILE}",
+    REGISTERED_THEME_DEFINITION_PATH,
     "StaticResources/SharedResources/BaseThemes/Theme.json",
     "StaticResources/SharedResources/BaseThemes/emil-dark-first-theme.json",
 )
@@ -483,15 +485,35 @@ def attach_theme_to_reportjson(report_json: dict[str, Any], theme: dict[str, Any
             continue
         has_registered = True
         items = list(resource.get("items") or [])
-        if not any(str(item.get("name") or "") == CUSTOM_THEME_FILE for item in items):
-            items.append(
+        fixed_items = []
+        seen_theme = False
+        for item in items:
+            if not isinstance(item, dict):
+                fixed_items.append(item)
+                continue
+            name = str(item.get("name") or "")
+            path = str(item.get("path") or "").replace("\\", "/")
+            is_theme = name == CUSTOM_THEME_FILE or path.endswith(CUSTOM_THEME_FILE)
+            if is_theme:
+                item = {
+                    **item,
+                    "name": CUSTOM_THEME_FILE,
+                    "path": REGISTERED_THEME_ITEM_PATH,
+                    "type": item.get("type") or 201,
+                }
+                if seen_theme:
+                    continue
+                seen_theme = True
+            fixed_items.append(item)
+        if not seen_theme:
+            fixed_items.append(
                 {
                     "name": CUSTOM_THEME_FILE,
-                    "path": f"RegisteredResources/{CUSTOM_THEME_FILE}",
+                    "path": REGISTERED_THEME_ITEM_PATH,
                     "type": 201,
                 }
             )
-            resource["items"] = items
+        resource["items"] = fixed_items
         break
     if not has_registered:
         packages.append(
@@ -501,7 +523,7 @@ def attach_theme_to_reportjson(report_json: dict[str, Any], theme: dict[str, Any
                     "items": [
                         {
                             "name": CUSTOM_THEME_FILE,
-                            "path": f"RegisteredResources/{CUSTOM_THEME_FILE}",
+                            "path": REGISTERED_THEME_ITEM_PATH,
                             "type": 201,
                         }
                     ],
@@ -651,6 +673,9 @@ def _upsert_theme_parts(
     stamped = attach_theme_to_reportjson(report_json, theme) if report_json is not None else None
     encoded_theme = _b64_json(theme)
     by_path = {str(part.get("path") or ""): dict(part) for part in parts}
+    doubled = "StaticResources/RegisteredResources/RegisteredResources/"
+    for stale in [key for key in by_path if doubled in key.replace("\\", "/")]:
+        by_path.pop(stale, None)
     for path in THEME_DEFINITION_PATHS:
         by_path[path] = {
             "path": path,

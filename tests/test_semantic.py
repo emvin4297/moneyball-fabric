@@ -12,6 +12,7 @@ from moneyball_fabric.semantic import (
     bind_entity_partition,
     count_bpa_by_severity,
     discover_direct_lake_expression_source,
+    ensure_tom_columns_from_delta,
     fallback_table_count,
     harden_model,
     iter_report_field_refs,
@@ -92,6 +93,7 @@ class _Tom:
         self.added_calc_groups = []
         self.added_calc_items = []
         self.added_partitions = []
+        self.added_columns = []
 
     def all_measures(self):
         for table in self.model.Tables:
@@ -118,6 +120,19 @@ class _Tom:
     def add_entity_partition(self, **kwargs):
         self.added_partitions.append(kwargs)
         return kwargs
+
+    def add_data_column(self, table_name, column_name, source_column=None, data_type="String", **kwargs):
+        table = next(t for t in self.model.Tables if t.Name == table_name)
+        col = _Column(column_name, table, data_type=data_type, source_column=source_column or column_name)
+        table.Columns.append(col)
+        self.added_columns.append(
+            {
+                "table_name": table_name,
+                "column_name": column_name,
+                "source_column": source_column or column_name,
+                "data_type": data_type,
+            }
+        )
 
     def add_calculation_group(self, name, description=None, precedence=None):
         if any(t.Name == name for t in self.model.Tables):
@@ -696,3 +711,28 @@ def test_reframe_clones_framed_partition_when_labs_requires_missing_databasequer
     assert rebound.Source.EntityName == "gold_model_health"
     assert rebound.Source.ExpressionSource is expr
     assert rebound.Mode == "DirectLake"
+
+
+def test_reframe_adds_delta_columns_so_tom_lists_real_fields():
+    table = _Table("fact_player_similarity")
+    table.Columns = [_Column("RowNumber-2662979B", table, col_type="RowNumber", source_column="")]
+    tom = _Tom([table])
+    spark = _DeltaSpark(
+        {
+            "fact_player_similarity": pd.DataFrame(
+                {"target_player_id": [1], "similar_player_id": [2], "similarity_score": [0.9]}
+            )
+        }
+    )
+    out = reframe_unframed_entity_tables(tom, spark)
+    names = {col.Name for col in table.Columns}
+    assert "target_player_id" in names
+    assert "similar_player_id" in names
+    assert "similarity_score" in names
+    assert set(out["columns_added"]["fact_player_similarity"]) == {
+        "similar_player_id",
+        "similarity_score",
+        "target_player_id",
+    }
+    again = ensure_tom_columns_from_delta(tom, spark)
+    assert again["columns_added"] == {}

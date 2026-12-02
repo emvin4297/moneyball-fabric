@@ -605,7 +605,7 @@ def apply_relationships(
     }
 
 
-def add_entity_table(tom: Any, logical_name: str, *, schema_name: str = "dbo") -> str:
+def add_entity_table(tom: Any, logical_name: str, *, schema_name: str | None = None) -> str:
     """Add a Direct Lake entity table if missing. Returns present|added|error:..."""
     if resolve_table_name(tom, logical_name) is not None:
         return "present"
@@ -693,7 +693,8 @@ def discover_direct_lake_expression_source(tom: Any) -> dict[str, Any]:
     from_partitions: list[str] = []
     sample_source = None
     sample_partition = None
-    sample_schema = "dbo"
+    sample_schema: Any = None
+    sample_entity_name: str | None = None
     for table in getattr(getattr(tom, "model", None), "Tables", []) or []:
         if not table_data_column_names(table):
             continue
@@ -703,9 +704,9 @@ def discover_direct_lake_expression_source(tom: Any) -> dict[str, Any]:
             if sample_partition is None and src is not None:
                 sample_partition = part
                 sample_source = expr
-                schema = getattr(src, "SchemaName", None)
-                if schema:
-                    sample_schema = str(schema)
+                if hasattr(src, "SchemaName"):
+                    sample_schema = getattr(src, "SchemaName")
+                sample_entity_name = str(getattr(src, "EntityName", "") or "") or None
             name = _expression_name_of(expr)
             if name:
                 from_partitions.append(name)
@@ -727,7 +728,8 @@ def discover_direct_lake_expression_source(tom: Any) -> dict[str, Any]:
         "partition_expression_names": list(dict.fromkeys(from_partitions)),
         "expression_object": expr_obj,
         "sample_partition": sample_partition,
-        "schema_name": sample_schema,
+        "schema_name": "dbo" if sample_schema is None else sample_schema,
+        "sample_entity_name": sample_entity_name,
     }
 
 
@@ -890,13 +892,22 @@ def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str | Non
     expr_obj = ensure_named_expression(
         tom, name=expr_name, template=discovered.get("expression_object")
     )
-    schema = schema_name or discovered.get("schema_name") or "dbo"
+    if schema_name is None:
+        schema = discovered.get("schema_name")
+        if schema is None:
+            schema = "dbo"
+    else:
+        schema = schema_name
+    entity_name = logical_name
+    sample_entity = str(discovered.get("sample_entity_name") or "")
+    if sample_entity.lower().startswith("dbo.") and not str(logical_name).lower().startswith("dbo."):
+        entity_name = f"dbo.{logical_name}"
     notes: list[str] = []
     fn = getattr(tom, "add_entity_partition", None)
     if callable(fn):
         base: dict[str, Any] = {
             "table_name": table_name,
-            "entity_name": logical_name,
+            "entity_name": entity_name,
             "schema_name": schema,
         }
         attempts: list[dict[str, Any]] = []
@@ -911,7 +922,7 @@ def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str | Non
             except TypeError as exc:
                 notes.append(f"signature {sorted(kwargs)}: {exc}")
                 try:
-                    fn(table_name, logical_name, schema)
+                    fn(table_name, entity_name, schema)
                     return "bound"
                 except TypeError as exc2:
                     notes.append(f"positional: {exc2}")
@@ -928,7 +939,7 @@ def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str | Non
     try:
         status = _bind_entity_partition_tom(
             table,
-            entity_name=logical_name,
+            entity_name=entity_name,
             schema_name=schema,
             expr_obj=expr_obj,
             sample_partition=discovered.get("sample_partition"),
@@ -993,6 +1004,171 @@ def table_data_column_names(table: Any) -> set[str]:
         if name:
             names.add(str(name))
     return names
+
+
+def spark_type_to_tom_datatype(dtype: str) -> str:
+    token = str(dtype or "string").lower()
+    if token in {"bigint", "long", "int64", "int64type"} or "int64" in token:
+        return "Int64"
+    if token in {"int", "integer", "int32", "smallint", "tinyint"} or token.endswith("int"):
+        return "Int64"
+    if any(part in token for part in ("double", "float", "real")):
+        return "Double"
+    if "decimal" in token or "numeric" in token or "currency" in token:
+        return "Decimal"
+    if "bool" in token:
+        return "Boolean"
+    if "date" in token or "time" in token:
+        return "DateTime"
+    if "binary" in token:
+        return "Binary"
+    return "String"
+
+
+def _make_data_column(table: Any, *, column_name: str, source_column: str, data_type: str) -> Any:
+    try:
+        from Microsoft.AnalysisServices.Tabular import (  # type: ignore
+            AggregateFunction,
+            DataColumn,
+            DataType,
+        )
+
+        col = DataColumn()
+        col.Name = column_name
+        col.SourceColumn = source_column
+        try:
+            col.DataType = getattr(DataType, data_type)
+        except Exception:
+            col.DataType = data_type
+        try:
+            col.SummarizeBy = getattr(AggregateFunction, "None")
+        except Exception:
+            col.SummarizeBy = "None"
+        return col
+    except Exception:
+        col = type("DataColumn", (), {})()
+        col.Name = column_name
+        col.SourceColumn = source_column
+        col.DataType = data_type
+        col.Type = "Data"
+        col.SummarizeBy = "None"
+        col.Table = table
+        col.IsHidden = False
+        col.FormatString = ""
+        return col
+
+
+def add_tom_data_column(
+    tom: Any,
+    table: Any,
+    *,
+    column_name: str,
+    source_column: str,
+    data_type: str,
+) -> str:
+    """Add one Direct Lake data column. Never invents values — metadata only."""
+    existing = {str(col.Name).lower() for col in getattr(table, "Columns", []) or []}
+    if column_name.lower() in existing:
+        return "present"
+    fn = getattr(tom, "add_data_column", None)
+    if callable(fn):
+        attempts = [
+            {
+                "table_name": table.Name,
+                "column_name": column_name,
+                "source_column": source_column,
+                "data_type": data_type,
+            },
+            {
+                "table_name": table.Name,
+                "column_name": column_name,
+                "source_column": source_column,
+                "datatype": data_type,
+            },
+        ]
+        for kwargs in attempts:
+            try:
+                fn(**kwargs)
+                return "added"
+            except TypeError:
+                continue
+            except Exception as exc:
+                if "already" in str(exc).lower():
+                    return "present"
+                break
+        try:
+            fn(table.Name, column_name, source_column, data_type)
+            return "added"
+        except Exception as exc:
+            if "already" in str(exc).lower():
+                return "present"
+            pass
+    col = _make_data_column(
+        table, column_name=column_name, source_column=source_column, data_type=data_type
+    )
+    cols = getattr(table, "Columns", None)
+    if cols is None:
+        raise RuntimeError(f"table {table.Name} has no Columns collection")
+    if hasattr(cols, "Add"):
+        cols.Add(col)
+    else:
+        cols.append(col)
+    return "added"
+
+
+def ensure_tom_columns_from_delta(tom: Any, spark: Any | None = None) -> dict[str, Any]:
+    """Copy existing Delta column names into TOM so Direct Lake can frame them.
+
+    Refresh does not invent columns for tables that only expose RowNumber.
+    """
+    from moneyball_fabric.lakehouse import delta_column_types, table_exists
+
+    added: dict[str, list[str]] = {}
+    present: dict[str, int] = {}
+    errors: list[str] = []
+    skipped: list[str] = []
+    for table in getattr(getattr(tom, "model", None), "Tables", []) or []:
+        logical = logical_table_name(table.Name)
+        if spark is None or not table_exists(spark, logical):
+            continue
+        try:
+            delta_types = delta_column_types(spark, logical)
+        except Exception as exc:
+            errors.append(f"{logical}: {type(exc).__name__}: {exc}")
+            continue
+        existing = {name.lower() for name in table_data_column_names(table)}
+        missing = [
+            name
+            for name in delta_types
+            if name.lower() != "rownumber" and name.lower() not in existing
+        ]
+        if not missing:
+            present[logical] = len(existing)
+            continue
+        created: list[str] = []
+        for name in missing:
+            try:
+                status = add_tom_data_column(
+                    tom,
+                    table,
+                    column_name=name,
+                    source_column=name,
+                    data_type=spark_type_to_tom_datatype(delta_types[name]),
+                )
+                if status == "added":
+                    created.append(name)
+            except Exception as exc:
+                errors.append(f"{logical}.{name}: {type(exc).__name__}: {exc}")
+        if created:
+            added[logical] = created
+        elif not created and missing:
+            skipped.append(logical)
+    return {
+        "columns_added": added,
+        "columns_already_present": present,
+        "columns_errors": errors,
+        "columns_skipped": skipped,
+    }
 
 
 def collect_tom_required_source_columns(tom: Any) -> dict[str, dict[str, str]]:
@@ -1140,6 +1316,15 @@ def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[s
             still_unframed.append(f"{logical}: {status}")
         else:
             rebound.append(logical)
+    columns = ensure_tom_columns_from_delta(tom, spark)
+    still_unframed = [
+        name
+        for name in still_unframed
+        if logical_table_name(str(name).split(":", 1)[0]) not in columns.get("columns_added", {})
+    ]
+    for logical, added_cols in (columns.get("columns_added") or {}).items():
+        if added_cols and logical not in already_framed and logical not in rebound:
+            rebound.append(logical)
     return {
         "rebound_partitions": rebound,
         "still_unframed": still_unframed,
@@ -1148,6 +1333,8 @@ def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[s
         "expression_name": discovered.get("expression_name"),
         "expression_names": discovered.get("expression_names"),
         "partition_expression_names": discovered.get("partition_expression_names"),
+        "columns_added": columns.get("columns_added"),
+        "columns_errors": columns.get("columns_errors"),
     }
 
 

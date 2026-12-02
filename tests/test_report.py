@@ -81,7 +81,46 @@ def test_attach_theme_to_reportjson_sets_custom_theme():
     assert cfg["themeCollection"]["customTheme"]["name"] == "emil-dark-first-theme.json"
     blob = json.dumps(stamped)
     assert "RegisteredResources" in blob
+    assert "RegisteredResources/RegisteredResources" not in blob
+    items = []
+    for package in stamped["resourcePackages"]:
+        resource = package["resourcePackage"]
+        if resource["name"] == "RegisteredResources":
+            items = resource["items"]
+    assert items
+    assert items[0]["path"] == "emil-dark-first-theme.json"
+    assert items[0]["name"] == "emil-dark-first-theme.json"
     assert "#112A46" in json.dumps(theme)
+
+
+def test_attach_theme_rewrites_doubled_registered_resources_path():
+    report = build_showcase_report()
+    report["resourcePackages"].append(
+        {
+            "resourcePackage": {
+                "disabled": False,
+                "items": [
+                    {
+                        "name": "emil-dark-first-theme.json",
+                        "path": "RegisteredResources/emil-dark-first-theme.json",
+                        "type": 201,
+                    }
+                ],
+                "name": "RegisteredResources",
+                "type": 1,
+            }
+        }
+    )
+    theme, _ = load_dark_first_theme(REPO)
+    stamped = attach_theme_to_reportjson(report, theme)
+    blob = json.dumps(stamped)
+    assert "RegisteredResources/RegisteredResources" not in blob
+    resource = next(
+        pkg["resourcePackage"]
+        for pkg in stamped["resourcePackages"]
+        if pkg["resourcePackage"]["name"] == "RegisteredResources"
+    )
+    assert {item["path"] for item in resource["items"]} == {"emil-dark-first-theme.json"}
 
 
 def test_apply_dark_first_theme_without_apply_report_theme_uses_definition():
@@ -121,7 +160,8 @@ def test_apply_dark_first_theme_without_apply_report_theme_uses_definition():
     update_kwargs = next(kwargs for name, kwargs in calls if name == "update")
     parts = update_kwargs["definition"]["parts"]
     paths = {part["path"] for part in parts}
-    assert any("emil-dark-first-theme.json" in item for item in paths)
+    assert "StaticResources/RegisteredResources/emil-dark-first-theme.json" in paths
+    assert not any("RegisteredResources/RegisteredResources" in item for item in paths)
 
 
 def test_apply_dark_first_theme_uses_update_with_theme_json():

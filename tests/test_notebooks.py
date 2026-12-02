@@ -183,6 +183,8 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "DELTA RECONCILE" in code09
     assert "reframe_unframed_entity_tables" in code09
     assert "REFRAME BEFORE REFRESH" in code09
+    assert "ensure_tom_columns_from_delta" in code09
+    assert "TOM COLUMNS FROM DELTA" in code09
     assert "load_dark_first_theme" in code09
     assert "apply_dark_first_theme" in code09
     assert "attach_theme_to_reportjson" in code09

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-BUILD_ID = "0.2.6-20261202-reframe-theme"
+BUILD_ID = "0.2.7-20261202-frame-theme"
 
 REQUIRED_MODULE_FILES: tuple[str, ...] = (
     "_build.py",
