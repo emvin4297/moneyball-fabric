@@ -67,6 +67,30 @@ def test_bronze_notebook_casts_void_columns_before_delta_write():
     assert "cast_spark_nulltypes_to_string" in code
 
 
+def test_ml_notebook_installs_shap_immediately_after_title():
+    path = REPO / "notebooks" / "04_ml_fair_value_models.ipynb"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["cells"][0]["cell_type"] == "markdown"
+    pip_src = "".join(payload["cells"][1]["source"]).strip()
+    assert pip_src == "%pip install -q shap"
+
+
+def test_governance_notebook_targets_live_fabric_workspace():
+    code = _notebook_code("05_sempy_labs_governance.ipynb")
+    assert 'WORKSPACE = "Moneyball-Fabric-Showcase"' in code
+    assert 'LAKEHOUSE = "lh_moneyball"' in code
+    assert 'DATASET = "Moneyball Fair Value"' in code
+    assert "generate_direct_lake_semantic_model" in code
+    assert "source_type=" in code and "Lakehouse" in code
+    assert "skipped_not_fabric" in code
+    assert "FallbackReasonID" in code
+    assert "❌" in code and "🔴" in code
+    assert "⚠" in code and "🟡" in code
+    assert "ℹ" in code and "🔵" in code
+    assert "Players Evaluated" in code
+    assert code.count("STAR_RELATIONSHIPS") >= 1
+
+
 def test_spark_notebooks_use_nulltype_safe_pandas_reader():
     for name in (
         "02_silver_transform.ipynb",

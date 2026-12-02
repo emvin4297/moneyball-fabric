@@ -203,6 +203,29 @@ As-of join: latest model-ready valuation **on or before** `transfer_date`. Names
 
 Positive surplus = buyer paid less than the model’s as-of fair value. Transfermarkt’s recorded `transfer_fee` can be a remaining fee / structured deal (the Alexander-Arnold €10m row is the upstream figure, not a reconstructed market price).
 
+### Verified Live Fabric Run (2026-12-02)
+
+Frozen from the live Microsoft Fabric workspace. **Not invented.**
+
+| Item | Value |
+| --- | --- |
+| Workspace | `Moneyball-Fabric-Showcase` |
+| Lakehouse | `lh_moneyball` |
+| Tables | 12 Bronze, 8 Silver, 8 Gold star-schema + Gold ML (`fact_player_fair_value`, `fact_model_diagnostics`, `fact_paid_transfer_eval`) + `gold_model_health` |
+| MLflow | experiment `moneyball-fair-value`, run `fv-20261202T123843Z` |
+| LightGBM test 2025/26 | Log R² **0.542**, MedAE **€3.62M** |
+| OLS test 2025/26 | Log R² **0.387**, MedAE **€4.02M** |
+| OLS peak age | **22.61** |
+| Fair-value rows | **66,112** with populated SHAP drivers |
+| SHAP primary driver counts | `international_caps` 33,634 · `minutes_lag` 21,536 · `age` 7,149 · `league_GB1` 2,733 · `assists_per90_lag` 585 · `goals_per90_lag` 434 |
+| Paid transfers evaluated | **3,437** (MAE **€7.15M**) |
+| Semantic model | Direct Lake on OneLake **Moneyball Fair Value** — 11 Gold tables, 21 relationships, 13 DAX measures |
+| Semi-additive latest snapshot (test split) | **2,057** players · **€28.53B** market value · **€16.18B** fair value |
+| Direct Lake fallback | **0** tables (`FallbackReasonID` 0) |
+| VertiPaq | **6.0 MB** |
+| BPA | **0** errors / **179** warnings / **498** info |
+| Report | Dark-First **Moneyball Fair Value Showcase** — `Executive Overview`, `Undervalued XI & Scouting`, `Model Explainability`, `Club Transfer Efficiency` |
+
 ## Local tests
 
 ```bash
@@ -214,7 +237,7 @@ The suite uses synthetic fixtures. It does not download the 200 MB snapshot.
 
 ## Microsoft Fabric reproduction
 
-1. **Workspace + Lakehouse.** Create a Fabric workspace and a Lakehouse named `moneyball_lh` (or match the name in `powerbi/semantic_model/definition/expressions.tmdl`).
+1. **Workspace + Lakehouse.** Create a Fabric workspace named `Moneyball-Fabric-Showcase` and a Lakehouse named `lh_moneyball` (or match `powerbi/semantic_model/definition/expressions.tmdl`).
 2. **Upload this repository** to `Files/moneyball-fabric` in the Lakehouse (Git integration or manual upload). Do not upload `data/`.
 3. **Attach the Lakehouse** as the default lakehouse on notebooks `01`–`05`.
 4. **Spark settings (recommended).** Enable V-Order / optimize write (notebook 03 also sets these confs). Medium pool is enough; appearances and lineups stay on Spark in notebook 01.
@@ -222,9 +245,9 @@ The suite uses synthetic fixtures. It does not download the 200 MB snapshot.
    1. `notebooks/01_bronze_ingest.ipynb` — HTTP GET of each `.csv.gz` with a browser User-Agent (R2 rejects empty UA), log `bronze_ingest_meta`, write `bronze_*`.
    2. `notebooks/02_silver_transform.ipynb` — types, ages, fee class, Top-5, summer 2026 flags, season stats.
    3. `notebooks/03_gold_star_schema.ipynb` — star schema + `OPTIMIZE … ZORDER`.
-   4. `notebooks/04_ml_fair_value_models.ipynb` — OLS + tree, MLflow if available, Gold ML facts.
-   5. `notebooks/05_sempy_labs_governance.ipynb` — BPA, VertiPaq, Direct Lake fallback reasons → `gold_model_health`. Set `WORKSPACE` and `DATASET` to the published model.
-6. **SQL endpoint.** In `expressions.tmdl`, replace `YOUR_SQL_ENDPOINT.datawarehouse.fabric.microsoft.com` and `moneyball_lh` with the Lakehouse SQL endpoint.
+   4. `notebooks/04_ml_fair_value_models.ipynb` — `%pip install shap`, OLS + tree, MLflow if available, Gold ML facts.
+   5. `notebooks/05_sempy_labs_governance.ipynb` — Direct Lake on OneLake model `Moneyball Fair Value` over `lh_moneyball`, TOM relationships/measures, BPA / VertiPaq / fallback → `gold_model_health`.
+6. **SQL endpoint.** In `expressions.tmdl`, replace `YOUR_SQL_ENDPOINT.datawarehouse.fabric.microsoft.com` if the generated Direct Lake on OneLake model is rebound to a SQL endpoint.
 7. **Semantic model.** Publish `powerbi/semantic_model` (Fabric Git) or create a Direct Lake model over the Gold tables using the TMDL as the contract. Relationships and DAX live under `definition/`.
 8. **Report.** Create a Power BI report with four pages as in [`powerbi/report_blueprint.md`](powerbi/report_blueprint.md). Import [`powerbi/theme/emil-dark-first-theme.json`](powerbi/theme/emil-dark-first-theme.json).
 
@@ -233,7 +256,7 @@ Core logic is imported from `src/moneyball_fabric`. On Fabric, notebooks prepend
 ### Direct Lake notes
 
 - Gold tables are the Direct Lake entities (`dim_*`, `fact_*`).
-- `_Measures` holds the report KPI DAX: `Market Value EUR`, `Fair Value EUR`, `Valuation Gap EUR`, `Valuation Gap %`, `Undervalued Score`, `Paid Transfer Fee EUR`, `Transfer Surplus EUR`, `Club Transfer Efficiency %`, `Model MAE EUR`, `Model R2 Log`.
+- `_Measures` holds the report KPI DAX: `Market Value EUR`, `Fair Value EUR`, `Fair Value OLS EUR`, `Valuation Gap EUR`, `Valuation Gap %`, `Undervalued Score`, `Players Evaluated`, `Paid Transfer Fee EUR`, `Transfer Surplus EUR`, `Club Transfer Efficiency %`, `Model MAE EUR`, `Model R2 Log`. Valuation / scouting totals are **semi-additive** (latest `fact_player_fair_value[date]` per `player_id`).
 - Buying-club efficiency uses the active relationship `fact_transfer[to_club_id] → dim_club`. `from_club_id` is inactive.
 - `gold_model_health` is written only after a real `sempy_labs` run in Fabric; local executions store a skipped-run row and do not invent BPA counts.
 

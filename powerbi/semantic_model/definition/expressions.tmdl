@@ -1,7 +1,7 @@
 expression DatabaseQuery =
 	```
 	let
-	    database = Sql.Database("YOUR_SQL_ENDPOINT.datawarehouse.fabric.microsoft.com", "moneyball_lh", [HierarchicalNavigation=true, EnableCrossDatabaseFolding=true])
+	    database = Sql.Database("YOUR_SQL_ENDPOINT.datawarehouse.fabric.microsoft.com", "lh_moneyball", [HierarchicalNavigation=true, EnableCrossDatabaseFolding=true])
 	in
 	    database
 	```

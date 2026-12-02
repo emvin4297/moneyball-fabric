@@ -2,28 +2,60 @@ table _Measures
 	lineageTag: d0000000-0000-4000-8000-000000000001
 
 	measure 'Market Value EUR' = ```
-			SUM ( fact_player_fair_value[market_value_in_eur] )
+			SUMX (
+			    VALUES ( fact_player_fair_value[player_id] ),
+			    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )
+			    RETURN
+			        CALCULATE (
+			            AVERAGE ( fact_player_fair_value[market_value_in_eur] ),
+			            fact_player_fair_value[date] = _latest
+			        )
+			)
 			```
 		formatString: € #,0
 		displayFolder: Valuation
 		lineageTag: d0000000-0000-4000-8000-000000000201
 
 	measure 'Fair Value EUR' = ```
-			SUM ( fact_player_fair_value[fair_value_tree_eur] )
+			SUMX (
+			    VALUES ( fact_player_fair_value[player_id] ),
+			    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )
+			    RETURN
+			        CALCULATE (
+			            AVERAGE ( fact_player_fair_value[fair_value_tree_eur] ),
+			            fact_player_fair_value[date] = _latest
+			        )
+			)
 			```
 		formatString: € #,0
 		displayFolder: Valuation
 		lineageTag: d0000000-0000-4000-8000-000000000202
 
 	measure 'Fair Value OLS EUR' = ```
-			SUM ( fact_player_fair_value[fair_value_ols_eur] )
+			SUMX (
+			    VALUES ( fact_player_fair_value[player_id] ),
+			    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )
+			    RETURN
+			        CALCULATE (
+			            AVERAGE ( fact_player_fair_value[fair_value_ols_eur] ),
+			            fact_player_fair_value[date] = _latest
+			        )
+			)
 			```
 		formatString: € #,0
 		displayFolder: Valuation
 		lineageTag: d0000000-0000-4000-8000-000000000203
 
 	measure 'Valuation Gap EUR' = ```
-			SUM ( fact_player_fair_value[valuation_gap_tree_eur] )
+			SUMX (
+			    VALUES ( fact_player_fair_value[player_id] ),
+			    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )
+			    RETURN
+			        CALCULATE (
+			            AVERAGE ( fact_player_fair_value[valuation_gap_tree_eur] ),
+			            fact_player_fair_value[date] = _latest
+			        )
+			)
 			```
 		formatString: € #,0
 		displayFolder: Valuation
@@ -37,7 +69,15 @@ table _Measures
 		lineageTag: d0000000-0000-4000-8000-000000000205
 
 	measure 'Undervalued Score' = ```
-			AVERAGE ( fact_player_fair_value[undervalued_zscore] )
+			SUMX (
+			    VALUES ( fact_player_fair_value[player_id] ),
+			    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )
+			    RETURN
+			        CALCULATE (
+			            AVERAGE ( fact_player_fair_value[undervalued_zscore] ),
+			            fact_player_fair_value[date] = _latest
+			        )
+			)
 			```
 		formatString: 0.00
 		displayFolder: Scouting
@@ -96,7 +136,13 @@ table _Measures
 		displayFolder: Valuation
 		lineageTag: d0000000-0000-4000-8000-000000000212
 
+	measure 'Players Evaluated' = ```
+			DISTINCTCOUNT ( fact_player_fair_value[player_id] )
+			```
+		formatString: #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000213
+
 	partition _Measures = calculated
 		mode: import
 		source = ROW ( "Placeholder", 1 )
-

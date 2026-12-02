@@ -397,6 +397,7 @@ Writes `fact_player_fair_value` and `fact_model_diagnostics`. Metrics are **comp
 
 Lagged performance is always the **previous** season relative to the valuation season. `international_caps` / `international_goals` are current-profile attributes on the players snapshot (not historically versioned)."""
     ),
+    code("%pip install -q shap"),
     code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
@@ -590,10 +591,12 @@ NB05 = [
     md(
         """# 05 — Semantic model governance (`sempy_labs`)
 
-Run Best Practice Analyzer (BPA) and VertiPaq / Direct Lake framing checks against the published semantic model. Persist a health snapshot to `gold_model_health`.
+Create the Direct Lake on OneLake semantic model **Moneyball Fair Value** over Lakehouse `lh_moneyball`, apply star-schema relationships and DAX measures via TOM, then run Best Practice Analyzer (BPA), VertiPaq, and Direct Lake fallback checks. Persist a health snapshot to `gold_model_health`.
 
-This notebook is a **Fabric-only** governance step. Outside Fabric, `sempy` / `sempy_labs` are unavailable and the cell writes a skipped-run row instead of inventing scores."""
+This notebook is a **Fabric-only** governance step. Outside Fabric, `sempy` / `sempy_labs` are unavailable and the cell writes a skipped-run row (`skipped_not_fabric`) instead of inventing scores."""
     ),
+    code("%pip install -q semantic-link-labs"),
+    code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
 import sys
@@ -619,16 +622,315 @@ from moneyball_fabric.runtime import get_spark, is_fabric
 
 spark = get_spark()
 
-# Replace with the workspace + semantic model published from powerbi/semantic_model
-WORKSPACE = "Moneyball"
+WORKSPACE = "Moneyball-Fabric-Showcase"
+LAKEHOUSE = "lh_moneyball"
 DATASET = "Moneyball Fair Value"
-CHECKED_AT = datetime.now(timezone.utc).replace(microsecond=0).isoformat()"""
+CHECKED_AT = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+GOLD_TABLES = [
+    "dim_date",
+    "dim_season",
+    "dim_player",
+    "dim_club",
+    "dim_competition",
+    "fact_player_valuation",
+    "fact_player_season_stats",
+    "fact_transfer",
+    "fact_player_fair_value",
+    "fact_paid_transfer_eval",
+    "fact_model_diagnostics",
+]
+
+STAR_RELATIONSHIPS = [
+    ("fact_player_valuation", "player_id", "dim_player", "player_id", True),
+    ("fact_player_valuation", "club_id", "dim_club", "club_id", True),
+    ("fact_player_valuation", "competition_id", "dim_competition", "competition_id", True),
+    ("fact_player_valuation", "season", "dim_season", "season", True),
+    ("fact_player_valuation", "date_key", "dim_date", "date_key", True),
+    ("fact_player_fair_value", "player_id", "dim_player", "player_id", True),
+    ("fact_player_fair_value", "club_id", "dim_club", "club_id", True),
+    ("fact_player_fair_value", "competition_id", "dim_competition", "competition_id", True),
+    ("fact_player_fair_value", "season", "dim_season", "season", True),
+    ("fact_player_season_stats", "player_id", "dim_player", "player_id", True),
+    ("fact_player_season_stats", "club_id", "dim_club", "club_id", True),
+    ("fact_player_season_stats", "competition_id", "dim_competition", "competition_id", True),
+    ("fact_player_season_stats", "season", "dim_season", "season", True),
+    ("fact_transfer", "player_id", "dim_player", "player_id", True),
+    ("fact_transfer", "to_club_id", "dim_club", "club_id", True),
+    ("fact_transfer", "from_club_id", "dim_club", "club_id", False),
+    ("fact_transfer", "season", "dim_season", "season", True),
+    ("fact_transfer", "date_key", "dim_date", "date_key", True),
+    ("fact_paid_transfer_eval", "player_id", "dim_player", "player_id", True),
+    ("fact_paid_transfer_eval", "to_club_id", "dim_club", "club_id", True),
+    ("fact_paid_transfer_eval", "date_key", "dim_date", "date_key", False),
+]
+
+
+def latest_snapshot_dax(column: str) -> str:
+    return (
+        "SUMX (\\n"
+        "    VALUES ( fact_player_fair_value[player_id] ),\\n"
+        "    VAR _latest = CALCULATE ( MAX ( fact_player_fair_value[date] ) )\\n"
+        "    RETURN\\n"
+        "        CALCULATE (\\n"
+        f"            AVERAGE ( fact_player_fair_value[{column}] ),\\n"
+        "            fact_player_fair_value[date] = _latest\\n"
+        "        )\\n"
+        ")"
+    )
+
+
+DAX_MEASURES = [
+    ("Market Value EUR", latest_snapshot_dax("market_value_in_eur"), "€ #,0", "Valuation"),
+    ("Fair Value EUR", latest_snapshot_dax("fair_value_tree_eur"), "€ #,0", "Valuation"),
+    ("Fair Value OLS EUR", latest_snapshot_dax("fair_value_ols_eur"), "€ #,0", "Valuation"),
+    ("Valuation Gap EUR", latest_snapshot_dax("valuation_gap_tree_eur"), "€ #,0", "Valuation"),
+    (
+        "Valuation Gap %",
+        "DIVIDE ( [Valuation Gap EUR], [Market Value EUR] )",
+        "0.0%",
+        "Valuation",
     ),
+    ("Undervalued Score", latest_snapshot_dax("undervalued_zscore"), "0.00", "Scouting"),
+    (
+        "Paid Transfer Fee EUR",
+        "CALCULATE ( SUM ( fact_transfer[transfer_fee] ), fact_transfer[is_paid_transfer] = TRUE () )",
+        "€ #,0",
+        "Transfers",
+    ),
+    (
+        "Transfer Surplus EUR",
+        "SUM ( fact_paid_transfer_eval[transfer_surplus_eur] )",
+        "€ #,0",
+        "Transfers",
+    ),
+    (
+        "Club Transfer Efficiency %",
+        "DIVIDE ( [Transfer Surplus EUR], [Paid Transfer Fee EUR] )",
+        "0.0%",
+        "Transfers",
+    ),
+    (
+        "Model MAE EUR",
+        'CALCULATE ( AVERAGE ( fact_model_diagnostics[mae_eur] ), fact_model_diagnostics[split_name] = "test", LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree" )',
+        "€ #,0",
+        "Model Quality",
+    ),
+    (
+        "Model R2 Log",
+        'CALCULATE ( AVERAGE ( fact_model_diagnostics[r2_log] ), fact_model_diagnostics[split_name] = "test", LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree" )',
+        "0.000",
+        "Model Quality",
+    ),
+    (
+        "Observed Market Value (listings) EUR",
+        "SUM ( fact_player_valuation[market_value_in_eur] )",
+        "€ #,0",
+        "Valuation",
+    ),
+    (
+        "Players Evaluated",
+        "DISTINCTCOUNT ( fact_player_fair_value[player_id] )",
+        "#,0",
+        "Valuation",
+    ),
+]
+
+print(f"workspace={WORKSPACE} lakehouse={LAKEHOUSE} dataset={DATASET}")
+print(f"fabric={is_fabric()} spark={spark is not None}")"""
+    ),
+    md("## Direct Lake on OneLake semantic model + TOM"),
     code(
-        """health = {
+        """def _table_name(tom, logical: str) -> str:
+    names = [t.Name for t in tom.model.Tables]
+    if logical in names:
+        return logical
+    dbo = f"dbo.{logical}"
+    if dbo in names:
+        return dbo
+    return logical
+
+
+def _ensure_direct_lake_model() -> None:
+    from sempy_labs.directlake import generate_direct_lake_semantic_model
+
+    generate_direct_lake_semantic_model(
+        dataset=DATASET,
+        tables=[f"dbo.{name}" for name in GOLD_TABLES],
+        source=LAKEHOUSE,
+        source_type="Lakehouse",
+        source_workspace=WORKSPACE,
+        workspace=WORKSPACE,
+        use_sql_endpoint=False,
+        overwrite=False,
+        refresh=True,
+    )
+
+
+def _apply_tom_star_schema() -> dict[str, int]:
+    from sempy_labs.tom import connect_semantic_model
+
+    created_rels = 0
+    created_measures = 0
+    updated_measures = 0
+    with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+        table_names = [t.Name for t in tom.model.Tables]
+        if "_Measures" not in table_names:
+            tom.add_calculated_table(name="_Measures", expression='ROW ( "Placeholder", 1 )')
+
+        existing = set()
+        for rel in tom.model.Relationships:
+            existing.add(
+                (
+                    str(rel.FromColumn.Table.Name),
+                    str(rel.FromColumn.Name),
+                    str(rel.ToColumn.Table.Name),
+                    str(rel.ToColumn.Name),
+                )
+            )
+        for from_table, from_col, to_table, to_col, is_active in STAR_RELATIONSHIPS:
+            left = _table_name(tom, from_table)
+            right = _table_name(tom, to_table)
+            key = (left, from_col, right, to_col)
+            if key in existing:
+                continue
+            tom.add_relationship(
+                from_table=left,
+                from_column=from_col,
+                to_table=right,
+                to_column=to_col,
+                from_cardinality="Many",
+                to_cardinality="One",
+                is_active=is_active,
+            )
+            created_rels += 1
+
+        existing_measures = {m.Name for t in tom.model.Tables for m in t.Measures}
+        for name, expression, format_string, folder in DAX_MEASURES:
+            if name in existing_measures:
+                measure = tom.model.Tables["_Measures"].Measures[name]
+                measure.Expression = expression
+                measure.FormatString = format_string
+                measure.DisplayFolder = folder
+                updated_measures += 1
+            else:
+                tom.add_measure(
+                    table_name="_Measures",
+                    measure_name=name,
+                    expression=expression,
+                    format_string=format_string,
+                    display_folder=folder,
+                )
+                created_measures += 1
+    return {
+        "relationships_added": created_rels,
+        "measures_added": created_measures,
+        "measures_updated": updated_measures,
+        "relationship_contract": len(STAR_RELATIONSHIPS),
+        "measure_contract": len(DAX_MEASURES),
+    }
+
+
+tom_summary = {"status": "skipped_not_fabric"}
+if is_fabric() or spark is not None:
+    try:
+        try:
+            _ensure_direct_lake_model()
+            tom_summary["generate"] = "created_or_present"
+        except Exception as exc:
+            tom_summary["generate"] = f"exists_or_skipped: {exc}"
+        tom_summary.update(_apply_tom_star_schema())
+        tom_summary["status"] = "completed"
+    except Exception as exc:
+        tom_summary["status"] = "error"
+        tom_summary["error"] = str(exc)
+else:
+    tom_summary["notes"] = "Direct Lake model creation skipped outside Fabric."
+
+display(pd.DataFrame([tom_summary])) if "display" in dir() else print(tom_summary)"""
+    ),
+    md("## BPA, VertiPaq, Direct Lake fallback → `gold_model_health`"),
+    code(
+        r"""def _bpa_severity_bucket(value) -> str | None:
+    text = str(value)
+    lower = text.lower()
+    if any(token in text for token in ("❌", "🔴")) or lower in {"error", "errors", "1"}:
+        return "error"
+    if any(token in text for token in ("⚠", "⚠️", "🟡")) or lower in {"warning", "warnings", "2"}:
+        return "warning"
+    if any(token in text for token in ("ℹ", "ℹ️", "🔵")) or lower in {"info", "information", "3"}:
+        return "info"
+    return None
+
+
+def _count_bpa_severities(bpa: pd.DataFrame) -> tuple[int, int, int]:
+    errors = warnings = info = 0
+    if bpa is None or not hasattr(bpa, "columns"):
+        return errors, warnings, info
+    columns = [c for c in bpa.columns if bpa[c].dtype == object or str(bpa[c].dtype) == "string"]
+    preferred = [c for c in columns if str(c).lower() in {"severity", "category", "level", "icon"}]
+    scan = preferred or columns
+    for _, row in bpa.iterrows():
+        bucket = None
+        for col in scan:
+            bucket = _bpa_severity_bucket(row[col])
+            if bucket:
+                break
+        if bucket == "error":
+            errors += 1
+        elif bucket == "warning":
+            warnings += 1
+        elif bucket == "info":
+            info += 1
+    return errors, warnings, info
+
+
+def _vertipaq_bytes(vp) -> int | None:
+    frames = []
+    if isinstance(vp, dict):
+        frames.extend([v for v in vp.values() if hasattr(v, "columns")])
+    elif hasattr(vp, "columns"):
+        frames.append(vp)
+    total = 0
+    found = False
+    for frame in frames:
+        size_col = next((c for c in frame.columns if "size" in str(c).lower() and "byte" in str(c).lower()), None)
+        if size_col is None:
+            size_col = next((c for c in frame.columns if str(c).lower() in {"size", "cardinalitysize", "total size"}), None)
+        if size_col is None:
+            continue
+        found = True
+        total += int(pd.to_numeric(frame[size_col], errors="coerce").fillna(0).sum())
+    return int(total) if found else None
+
+
+def _fallback_nonzero_tables(fallback) -> int | None:
+    if fallback is None:
+        return None
+    if not hasattr(fallback, "columns"):
+        return int(len(fallback)) if hasattr(fallback, "__len__") else None
+    id_col = next(
+        (
+            c
+            for c in fallback.columns
+            if str(c) == "FallbackReasonID"
+            or str(c).lower().replace(" ", "") in {"fallbackreasonid", "fallback_reason_id"}
+        ),
+        None,
+    )
+    if id_col is None:
+        id_col = next((c for c in fallback.columns if "fallback" in str(c).lower() and "id" in str(c).lower()), None)
+    if id_col is None:
+        return int(len(fallback))
+    ids = pd.to_numeric(fallback[id_col], errors="coerce").fillna(0)
+    return int((ids != 0).sum())
+
+
+health = {
     "checked_at": CHECKED_AT,
     "workspace": WORKSPACE,
     "dataset": DATASET,
+    "lakehouse": LAKEHOUSE,
     "bpa_errors": None,
     "bpa_warnings": None,
     "bpa_info": None,
@@ -641,39 +943,31 @@ CHECKED_AT = datetime.now(timezone.utc).replace(microsecond=0).isoformat()"""
 if is_fabric() or spark is not None:
     try:
         import sempy_labs as labs
+        from sempy_labs.directlake import check_fallback_reason
 
         bpa = None
         try:
             bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE, return_results=True)
         except TypeError:
             bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE)
-
-        if bpa is not None and hasattr(bpa, "columns"):
-            severity_col = "Severity" if "Severity" in bpa.columns else ("severity" if "severity" in bpa.columns else None)
-            if severity_col:
-                counts = bpa[severity_col].astype(str).str.lower().value_counts()
-                health["bpa_errors"] = int(counts.get("error", 0) + counts.get("errors", 0))
-                health["bpa_warnings"] = int(counts.get("warning", 0) + counts.get("warnings", 0))
-                health["bpa_info"] = int(counts.get("info", 0) + counts.get("information", 0))
+        if isinstance(bpa, tuple):
+            bpa = next((part for part in bpa if hasattr(part, "columns")), bpa[0] if bpa else None)
+        errors, warnings, info = _count_bpa_severities(bpa if hasattr(bpa, "columns") else pd.DataFrame())
+        health["bpa_errors"] = int(errors)
+        health["bpa_warnings"] = int(warnings)
+        health["bpa_info"] = int(info)
+        if hasattr(bpa, "__len__"):
             health["bpa_rule_rows"] = int(len(bpa))
 
         try:
             vp = labs.vertipaq_analyzer(dataset=DATASET, workspace=WORKSPACE)
-            if isinstance(vp, dict):
-                tables = vp.get("Tables")
-                if tables is not None and hasattr(tables, "columns"):
-                    size_col = next((c for c in tables.columns if "size" in c.lower()), None)
-                    if size_col:
-                        health["vertipaq_total_size_bytes"] = int(pd.to_numeric(tables[size_col], errors="coerce").fillna(0).sum())
+            health["vertipaq_total_size_bytes"] = _vertipaq_bytes(vp)
         except Exception as exc:
             health["notes"] = f"VertiPaq analyzer: {exc}"
 
         try:
-            from sempy_labs.directlake import check_fallback_reason
-
             fallback = check_fallback_reason(dataset=DATASET, workspace=WORKSPACE)
-            if fallback is not None and hasattr(fallback, "__len__"):
-                health["direct_lake_fallback_tables"] = int(len(fallback))
+            health["direct_lake_fallback_tables"] = _fallback_nonzero_tables(fallback)
         except Exception as exc:
             extra = f"Direct Lake framing: {exc}"
             health["notes"] = extra if health["notes"] is None else f"{health['notes']}; {extra}"
