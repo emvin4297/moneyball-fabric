@@ -28,13 +28,34 @@ def test_all_notebooks_are_valid_nbformat_v4():
                 assert all(isinstance(line, str) for line in source)
 
 
+def _notebook_code(name: str) -> str:
+    path = REPO / "notebooks" / name
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return "\n".join(
+        "".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]
+        for cell in payload["cells"]
+        if cell["cell_type"] == "code"
+    )
+
+
 def test_notebooks_import_package_and_stay_orchestration():
     for name in NOTEBOOKS:
-        path = REPO / "notebooks" / name
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        code = "\n".join(
-            "".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]
-            for cell in payload["cells"]
-            if cell["cell_type"] == "code"
-        )
+        code = _notebook_code(name)
         assert "moneyball_fabric" in code, f"{name} should import moneyball_fabric"
+
+
+def test_bronze_notebook_uses_relative_onelake_spark_path():
+    code = _notebook_code("01_bronze_ingest.ipynb")
+    assert (
+        'spark_path = dest.as_posix().removeprefix("/lakehouse/default/") if is_fabric() else dest.as_posix()'
+        in code
+    )
+
+
+def test_bronze_notebook_bootstraps_repo_into_lakehouse_files():
+    code = _notebook_code("01_bronze_ingest.ipynb")
+    assert 'Path("/lakehouse/default/Files")' in code
+    assert '_files / "moneyball-fabric" / "src" / "moneyball_fabric"' in code
+    assert "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip" in code
+    assert "extractall" in code
+    assert "if _files.exists() and not _pkg.exists():" in code

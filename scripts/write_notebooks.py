@@ -71,6 +71,26 @@ Bronze keeps the **full** extract. Top-5 league filters are applied in Silver/Go
     md("## Runtime setup"),
     code(
         """from pathlib import Path
+import io
+import zipfile
+import urllib.request
+
+_files = Path("/lakehouse/default/Files")
+_pkg = _files / "moneyball-fabric" / "src" / "moneyball_fabric"
+if _files.exists() and not _pkg.exists():
+    url = "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip"
+    print(f"Bootstrapping {_files / 'moneyball-fabric'} from {url}")
+    with urllib.request.urlopen(url) as response:
+        archive = zipfile.ZipFile(io.BytesIO(response.read()))
+    archive.extractall(_files)
+    extracted = _files / "moneyball-fabric-main"
+    dest = _files / "moneyball-fabric"
+    if extracted.exists() and not dest.exists():
+        extracted.rename(dest)
+    print(f"bootstrap complete: {_pkg.exists()}")"""
+    ),
+    code(
+        """from pathlib import Path
 import sys
 
 def _repo_root() -> Path:
@@ -119,7 +139,7 @@ for table_name in BRONZE_TABLES:
     source_url = table_url(table_name)
 
     if spark is not None:
-        spark_path = dest.as_posix()
+        spark_path = dest.as_posix().removeprefix("/lakehouse/default/") if is_fabric() else dest.as_posix()
         sdf = (
             spark.read.format("csv")
             .option("header", True)
