@@ -171,11 +171,19 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "gold_model_diagnostics" in code07
     assert "fact_model_diagnostics" in code07
     assert "model_version=MODEL_VERSION" in code07
+    assert "attach_paid_transfer_diagnostics" in code07
+    assert "align_frame_to_existing_table" in code07
+    assert "paid_transfer_mae_eur" in code07 or "FACT_MODEL_DIAGNOSTICS_COLUMNS" in code07
     code09 = _notebook_code("09_semantic_model_expansion.ipynb")
     assert "update_report_from_reportjson" in code09
     assert "Metric Switcher" in code09
     assert "build_showcase_report" in code09
     assert "upsert_calculation_group" in code09
+    assert "reconcile_delta_to_tom" in code09
+    assert "DELTA RECONCILE" in code09
+    assert "reframe_unframed_entity_tables" in code09
+    assert "load_dark_first_theme" in code09
+    assert "apply_dark_first_theme" in code09
     assert "upsert_measures" in code09
     assert "all_measures" in code09 or "upsert_measures" in code09
     assert "wait_for_model_refresh" in code09

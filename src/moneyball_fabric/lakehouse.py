@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import pandas as pd
 
@@ -120,7 +120,7 @@ def write_delta_table(
         enable_vorder(spark)
         frame = pandas_frame_for_spark(frame)
         sdf = cast_spark_nulltypes_to_string(spark.createDataFrame(frame))
-        writer = sdf.write.format("delta").mode("overwrite")
+        writer = sdf.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
         for key, value in v_order_write_options().items():
             writer = writer.option(key, value)
         writer.saveAsTable(table_name)
@@ -136,3 +136,119 @@ def write_delta_table(
     path = local_dir / f"{table_name}.parquet"
     frame.to_parquet(path, index=False)
     return str(path)
+
+
+def table_exists(spark: Any, table_name: str) -> bool:
+    if spark is None:
+        return False
+    catalog = getattr(spark, "catalog", None)
+    if catalog is not None and hasattr(catalog, "tableExists"):
+        try:
+            return bool(catalog.tableExists(table_name))
+        except Exception:
+            pass
+    try:
+        spark.table(table_name)
+        return True
+    except Exception:
+        return False
+
+
+def delta_column_types(spark: Any, table_name: str) -> dict[str, str]:
+    sdf = spark.table(table_name)
+    schema = getattr(sdf, "schema", None)
+    fields = getattr(schema, "fields", None) or []
+    types: dict[str, str] = {}
+    for field in fields:
+        data_type = getattr(field, "dataType", None)
+        simple = getattr(data_type, "simpleString", None)
+        token = simple() if callable(simple) else str(data_type or "string")
+        types[str(field.name)] = str(token)
+    if types:
+        return types
+    columns = getattr(sdf, "columns", None)
+    if columns:
+        return {str(name): "string" for name in columns}
+    return {}
+
+
+def spark_type_sql(dtype: str) -> str:
+    token = str(dtype or "string").lower()
+    if token in {"bigint", "long", "int64"}:
+        return "BIGINT"
+    if token in {"int", "integer", "int32", "smallint", "tinyint"}:
+        return "INT"
+    if "decimal" in token or token in {"double", "float", "real", "currency"}:
+        return "DOUBLE"
+    if "bool" in token:
+        return "BOOLEAN"
+    if "timestamp" in token:
+        return "TIMESTAMP"
+    if token in {"date", "datetime"}:
+        return "DATE" if token == "date" else "TIMESTAMP"
+    if "binary" in token:
+        return "BINARY"
+    return "STRING"
+
+
+def null_series_for_spark_type(dtype: str, index: pd.Index) -> pd.Series:
+    token = str(dtype or "string").lower()
+    n = len(index)
+    if any(part in token for part in ("int", "long", "bigint", "short")):
+        return pd.Series([pd.NA] * n, index=index, dtype="Int64")
+    if any(part in token for part in ("double", "float", "decimal", "real", "currency")):
+        return pd.Series([float("nan")] * n, index=index, dtype="float64")
+    if "bool" in token:
+        return pd.Series([pd.NA] * n, index=index, dtype="boolean")
+    if "date" in token or "timestamp" in token:
+        return pd.Series([pd.NaT] * n, index=index)
+    return pd.Series([pd.NA] * n, index=index, dtype="string")
+
+
+def align_frame_to_columns(
+    frame: pd.DataFrame,
+    required: dict[str, str] | Iterable[str],
+    *,
+    fillers: dict[str, Any] | None = None,
+) -> pd.DataFrame:
+    """Add missing columns as typed nulls (or provided fillers). Never invent 0."""
+    out = frame.copy()
+    fillers = fillers or {}
+    items = required.items() if isinstance(required, dict) else ((name, "string") for name in required)
+    for col, dtype in items:
+        if col in out.columns:
+            continue
+        if col in fillers:
+            out[col] = fillers[col]
+            continue
+        out[col] = null_series_for_spark_type(dtype, out.index)
+    return out
+
+
+def align_frame_to_existing_table(
+    frame: pd.DataFrame,
+    table_name: str,
+    *,
+    spark: Any | None = None,
+    extra_required: dict[str, str] | None = None,
+) -> pd.DataFrame:
+    """Keep overwrite frames compatible with the current Delta schema plus extras."""
+    spark = spark or get_spark()
+    required: dict[str, str] = dict(extra_required or {})
+    if spark is not None and table_exists(spark, table_name):
+        required = {**delta_column_types(spark, table_name), **required}
+    if not required:
+        return frame
+    return align_frame_to_columns(frame, required)
+
+
+def add_delta_columns(spark: Any, table_name: str, columns: dict[str, str]) -> list[str]:
+    """ALTER TABLE ADD COLUMNS for names the Delta table still lacks."""
+    existing = delta_column_types(spark, table_name)
+    added: list[str] = []
+    for col, dtype in columns.items():
+        if col in existing:
+            continue
+        spark.sql(f"ALTER TABLE {table_name} ADD COLUMNS (`{col}` {spark_type_sql(dtype)})")
+        added.append(col)
+    return added

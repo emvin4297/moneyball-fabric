@@ -1259,12 +1259,21 @@ from moneyball_fabric.advanced_ml import (
 from moneyball_fabric.features import add_lagged_season_features, model_ready_frame
 from moneyball_fabric.age_curve import attach_age_curve_residual
 from moneyball_fabric.leagues import attach_league_strength, compute_league_strength
-from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
+from moneyball_fabric.lakehouse import (
+    align_frame_to_existing_table,
+    read_spark_table_as_pandas,
+    write_delta_table,
+)
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
 from moneyball_fabric.runtime import get_spark
 from moneyball_fabric.similarity import find_replacements
 from moneyball_fabric.splits import SPLIT_TEST, SPLIT_TRAIN, SPLIT_VALID, assert_no_temporal_leakage, temporal_split
 from moneyball_fabric.trees import log_split_metrics
+from moneyball_fabric.valuation import (
+    FACT_MODEL_DIAGNOSTICS_COLUMNS,
+    attach_paid_transfer_diagnostics,
+    evaluate_paid_transfers,
+)
 
 spark = get_spark()
 MODEL_VERSION = datetime.now(timezone.utc).strftime("adv-%Y%m%dT%H%M%SZ")
@@ -1341,6 +1350,25 @@ local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
 write_delta_table(gold_model_diagnostics, "gold_model_diagnostics", spark=spark, local_dir=local_dir)
 if "model_version" not in comparison.columns:
     comparison = comparison.assign(model_version=MODEL_VERSION)
+paid = pd.DataFrame()
+try:
+    paid = load_table("fact_paid_transfer_eval", "gold")
+except Exception as exc:
+    print("fact_paid_transfer_eval missing", exc)
+    try:
+        transfers = load_table("fact_transfer", "gold")
+        fv = load_table("fact_player_fair_value", "gold")
+        paid = evaluate_paid_transfers(transfers, fv)
+    except Exception as exc2:
+        print("evaluate_paid_transfers skipped", exc2)
+comparison = attach_paid_transfer_diagnostics(comparison, paid)
+comparison = align_frame_to_existing_table(
+    comparison,
+    "fact_model_diagnostics",
+    spark=spark,
+    extra_required=FACT_MODEL_DIAGNOSTICS_COLUMNS,
+)
+print("diagnostics columns", list(comparison.columns))
 write_delta_table(comparison, "fact_model_diagnostics", spark=spark, local_dir=local_dir)"""
     ),
     code(
@@ -1508,7 +1536,7 @@ import pandas as pd
 from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
 from moneyball_fabric.lakehouse import write_delta_table
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
-from moneyball_fabric.report import build_showcase_report, dark_first_theme
+from moneyball_fabric.report import apply_dark_first_theme, build_showcase_report, load_dark_first_theme
 from moneyball_fabric.runtime import get_spark, is_fabric
 from moneyball_fabric.semantic import (
     REQUIRED_DIRECT_LAKE_TABLES,
@@ -1521,6 +1549,8 @@ from moneyball_fabric.semantic import (
     logical_table_name,
     measure_vertipaq_size,
     model_inventory,
+    reframe_unframed_entity_tables,
+    reconcile_delta_to_tom,
     required_tables_present,
     run_bpa_counts,
     upsert_calculation_group,
@@ -1608,6 +1638,9 @@ if is_fabric() or spark is not None:
             tom_summary.update(cg_stats)
             print("CALCULATION GROUP", cg_stats)
             measure_table = tom_summary.get("home_table") or measure_table
+            reconcile = reconcile_delta_to_tom(spark, tom)
+            tom_summary["delta_reconcile"] = reconcile
+            print("DELTA RECONCILE", reconcile)
 
         # Frame Direct Lake entity partitions so FK columns exist before relationships.
         try:
@@ -1618,6 +1651,21 @@ if is_fabric() or spark is not None:
         except Exception as exc:
             tom_summary["refresh"] = f"error: {type(exc).__name__}: {exc}"
             print("REFRESH WAIT ERROR", tom_summary["refresh"])
+
+        reframe = {"rebound_partitions": []}
+        with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            reframe = reframe_unframed_entity_tables(tom, spark)
+            tom_summary["reframe"] = reframe
+            print("REFRAME", reframe)
+        if reframe.get("rebound_partitions"):
+            try:
+                tom_summary["refresh_reframe"] = wait_for_model_refresh(
+                    labs, fabric, dataset=DATASET, workspace=WORKSPACE, trigger=True
+                )
+                print("REFRESH REFRAME", tom_summary["refresh_reframe"])
+            except Exception as exc:
+                tom_summary["refresh_reframe"] = f"error: {type(exc).__name__}: {exc}"
+                print("REFRESH REFRAME ERROR", tom_summary["refresh_reframe"])
 
         with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
             rel_stats = apply_relationships(tom, STAR_RELATIONSHIPS)
@@ -1705,18 +1753,38 @@ if is_fabric() or spark is not None:
         if missing_refs:
             print("REPORT MISSING REFS", missing_refs[:20])
         report_pages = len(report_json["sections"])
-        theme_json = dark_first_theme()
+        theme_json, theme_path = load_dark_first_theme(REPO_ROOT)
         existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
         if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
-            sl_report.update_report_from_reportjson(report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE)
+            try:
+                sl_report.update_report_from_reportjson(
+                    report=SHOWCASE_REPORT,
+                    report_json=report_json,
+                    workspace=WORKSPACE,
+                    theme_json=theme_json,
+                )
+            except TypeError:
+                sl_report.update_report_from_reportjson(
+                    report=SHOWCASE_REPORT, report_json=report_json, workspace=WORKSPACE
+                )
         else:
-            sl_report.create_report_from_reportjson(report=SHOWCASE_REPORT, dataset=DATASET, report_json=report_json, theme_json=theme_json, workspace=WORKSPACE)
-        theme_applied = True
-        try:
-            if hasattr(sl_report, "apply_report_theme"):
-                sl_report.apply_report_theme(report=SHOWCASE_REPORT, theme_json=theme_json, workspace=WORKSPACE)
-        except Exception as exc:
-            print("theme re-apply", exc)
+            sl_report.create_report_from_reportjson(
+                report=SHOWCASE_REPORT,
+                dataset=DATASET,
+                report_json=report_json,
+                theme_json=theme_json,
+                workspace=WORKSPACE,
+            )
+        theme_result = apply_dark_first_theme(
+            sl_report,
+            report=SHOWCASE_REPORT,
+            workspace=WORKSPACE,
+            theme=theme_json,
+            theme_path=theme_path,
+        )
+        theme_applied = bool(theme_result.get("theme_applied"))
+        tom_summary["theme"] = theme_result
+        print("THEME", theme_result)
         tom_summary["report_status"] = "updated"
         print("REPORT PAGES", report_pages, "theme_applied", theme_applied)
     except Exception as exc:

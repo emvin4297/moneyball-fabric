@@ -127,12 +127,14 @@ def _comparison_row(
     model_version: str | None,
     metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One fact_model_diagnostics row. Always includes model_version for Direct Lake."""
+    """One fact_model_diagnostics row. Always includes Direct Lake sourceColumns."""
     row: dict[str, Any] = {
         "model_name": model_name,
         "model_version": model_version,
         "split_name": split_name,
         "status": status,
+        "paid_transfer_mae_eur": np.nan,
+        "paid_transfer_n": np.nan,
     }
     if metrics:
         row.update(metrics)

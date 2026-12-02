@@ -188,3 +188,15 @@ def test_write_delta_table_sanitizes_all_null_object_columns(monkeypatch):
     assert str(written["total_market_value"].dtype) == "float64"
     assert str(written["coach_name"].dtype) == "string"
     assert captured["table"] == "silver_clubs"
+
+
+def test_align_frame_to_columns_adds_typed_nulls_not_zero():
+    frame = pd.DataFrame({"model_name": ["xgboost"]})
+    out = lh.align_frame_to_columns(
+        frame,
+        {"paid_transfer_mae_eur": "double", "paid_transfer_n": "bigint", "status": "string"},
+    )
+    assert pd.isna(out.loc[0, "paid_transfer_mae_eur"])
+    assert pd.isna(out.loc[0, "paid_transfer_n"])
+    assert pd.isna(out.loc[0, "status"])
+    assert out.loc[0, "paid_transfer_mae_eur"] != 0

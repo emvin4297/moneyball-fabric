@@ -43,6 +43,22 @@ table fact_model_diagnostics
 		displayFolder: Model Quality
 		lineageTag: c6000000-0000-4000-8000-000000000106
 
+	column paid_transfer_mae_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: average
+		sourceColumn: paid_transfer_mae_eur
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000107
+
+	column paid_transfer_n
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: paid_transfer_n
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000108
+
 	partition fact_model_diagnostics = entity
 		mode: directLake
 		source

@@ -5,6 +5,7 @@ from moneyball_fabric.ols import train_ols
 from moneyball_fabric.splits import SPLIT_TRAIN, SPLIT_VALID, temporal_split
 from moneyball_fabric.trees import train_tree
 from moneyball_fabric.valuation import (
+    attach_paid_transfer_diagnostics,
     build_fair_value_table,
     evaluate_paid_transfers,
     residual_log_std,
@@ -99,3 +100,22 @@ def test_fair_value_table_and_paid_transfer_eval():
         paid["transfer_surplus_eur"],
         paid["fair_value_tree_eur"] - paid["transfer_fee"],
     )
+
+
+def test_attach_paid_transfer_diagnostics_uses_eval_mae_on_tree_test():
+    diag = pd.DataFrame(
+        {
+            "model_name": ["xgboost", "lightgbm", "ols"],
+            "split_name": ["test", "train", "test"],
+            "mae_eur": [1.0, 2.0, 3.0],
+        }
+    )
+    paid = pd.DataFrame({"abs_error_eur": [100.0, 300.0]})
+    out = attach_paid_transfer_diagnostics(diag, paid)
+    assert out.loc[0, "paid_transfer_mae_eur"] == 200.0
+    assert out.loc[0, "paid_transfer_n"] == 2
+    assert pd.isna(out.loc[1, "paid_transfer_mae_eur"])
+    assert pd.isna(out.loc[2, "paid_transfer_mae_eur"])
+    empty = attach_paid_transfer_diagnostics(diag, pd.DataFrame())
+    assert "paid_transfer_mae_eur" in empty.columns
+    assert empty["paid_transfer_mae_eur"].isna().all()

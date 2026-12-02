@@ -19,6 +19,8 @@ def test_compare_regressors_scores_each_split():
     assert set(comparison["split_name"]) >= {SPLIT_VALID, SPLIT_TEST, "train"}
     assert "model_version" in comparison.columns
     assert (comparison["model_version"] == "adv-test").all()
+    assert "paid_transfer_mae_eur" in comparison.columns
+    assert "paid_transfer_n" in comparison.columns
     assert fitted
     ok = comparison[comparison["status"] == "ok"]
     assert not ok.empty

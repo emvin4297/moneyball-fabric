@@ -196,6 +196,65 @@ def evaluate_paid_transfers(
     return merged
 
 
+FACT_MODEL_DIAGNOSTICS_COLUMNS: dict[str, str] = {
+    "model_name": "string",
+    "model_version": "string",
+    "split_name": "string",
+    "n_rows": "bigint",
+    "mae_eur": "double",
+    "medae_eur": "double",
+    "r2_log": "double",
+    "rmse_log": "double",
+    "paid_transfer_mae_eur": "double",
+    "paid_transfer_n": "bigint",
+}
+
+_TREE_MODEL_NAMES = frozenset(
+    {"lightgbm", "xgboost", "catboost", "hist_gradient_boosting", "hgb"}
+)
+
+
+def tree_test_diagnostics_mask(frame: pd.DataFrame) -> pd.Series:
+    """Notebook 04 attaches paid-transfer MAE to tree models on the test split."""
+    names = frame["model_name"].astype(str)
+    splits = frame["split_name"].astype(str)
+    is_tree = names.str.startswith("tree") | names.str.lower().isin(_TREE_MODEL_NAMES)
+    return is_tree & (splits == "test")
+
+
+def paid_transfer_summary(paid: pd.DataFrame | None) -> tuple[float, int] | None:
+    """Return (mae_eur, n) from fact_paid_transfer_eval. None if it cannot be computed."""
+    if paid is None or len(paid) == 0:
+        return None
+    if "abs_error_eur" not in paid.columns:
+        return None
+    mae = float(pd.to_numeric(paid["abs_error_eur"], errors="coerce").mean())
+    return mae, int(len(paid))
+
+
+def attach_paid_transfer_diagnostics(
+    diagnostics: pd.DataFrame, paid: pd.DataFrame | None
+) -> pd.DataFrame:
+    """Keep paid_transfer_* on fact_model_diagnostics (same rule as notebook 04).
+
+    Values are computed from ``fact_paid_transfer_eval.abs_error_eur`` when present.
+    Missing data stays typed null — never a fake 0.
+    """
+    out = diagnostics.copy()
+    if "paid_transfer_mae_eur" not in out.columns:
+        out["paid_transfer_mae_eur"] = np.nan
+    if "paid_transfer_n" not in out.columns:
+        out["paid_transfer_n"] = np.nan
+    summary = paid_transfer_summary(paid)
+    if summary is None or "model_name" not in out.columns or "split_name" not in out.columns:
+        return out
+    mae, n_paid = summary
+    mask = tree_test_diagnostics_mask(out)
+    out.loc[mask, "paid_transfer_mae_eur"] = mae
+    out.loc[mask, "paid_transfer_n"] = n_paid
+    return out
+
+
 def diagnostics_rows(
     *,
     model_name: str,

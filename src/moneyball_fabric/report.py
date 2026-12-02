@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 from moneyball_fabric.config import BRAND, SHOWCASE_REPORT_PAGES
@@ -405,6 +406,86 @@ def dark_first_theme() -> dict[str, Any]:
                 }
             },
         },
+    }
+
+
+THEME_CANDIDATES: tuple[Path, ...] = (
+    Path("/workspace/emil-dark-first-theme.json"),
+    Path("/lakehouse/default/Files/emil-dark-first-theme.json"),
+    Path("/lakehouse/default/Files/moneyball-fabric/powerbi/theme/emil-dark-first-theme.json"),
+)
+
+
+def repo_theme_path(repo_root: Path | None = None) -> Path:
+    if repo_root is not None:
+        return Path(repo_root) / "powerbi" / "theme" / "emil-dark-first-theme.json"
+    return Path(__file__).resolve().parents[2] / "powerbi" / "theme" / "emil-dark-first-theme.json"
+
+
+def load_dark_first_theme(repo_root: Path | str | None = None) -> tuple[dict[str, Any], Path | None]:
+    """Prefer the live workspace theme file, then the repo copy, then the generated fallback."""
+    root = Path(repo_root) if repo_root is not None else None
+    candidates = list(THEME_CANDIDATES)
+    candidates.append(repo_theme_path(root))
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not path.exists():
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and payload:
+            return payload, path
+    return dark_first_theme(), None
+
+
+def apply_dark_first_theme(
+    sl_report: Any,
+    *,
+    report: str,
+    workspace: str,
+    theme: dict[str, Any],
+    theme_path: Path | None = None,
+) -> dict[str, Any]:
+    """Re-apply Dark-First after reportjson updates, which can reset the theme."""
+    notes: list[str] = []
+    fn = getattr(sl_report, "apply_report_theme", None)
+    if not callable(fn):
+        return {
+            "theme_applied": False,
+            "theme_name": theme.get("name"),
+            "theme_path": str(theme_path) if theme_path else None,
+            "theme_notes": ["apply_report_theme is not available"],
+        }
+    attempts: list[dict[str, Any]] = []
+    if theme_path is not None:
+        attempts.append(
+            {"report": report, "workspace": workspace, "theme_file_path": str(theme_path)}
+        )
+        attempts.append({"report": report, "workspace": workspace, "file_path": str(theme_path)})
+    attempts.append({"report": report, "workspace": workspace, "theme_json": theme})
+    attempts.append({"report": report, "theme_json": theme, "workspace": workspace})
+    for kwargs in attempts:
+        try:
+            fn(**kwargs)
+            notes.append(f"applied with {sorted(kwargs)}")
+            return {
+                "theme_applied": True,
+                "theme_name": theme.get("name"),
+                "theme_path": str(theme_path) if theme_path else None,
+                "theme_notes": notes,
+            }
+        except TypeError as exc:
+            notes.append(f"signature {sorted(kwargs)}: {exc}")
+        except Exception as exc:
+            notes.append(f"{type(exc).__name__}: {exc}")
+    return {
+        "theme_applied": False,
+        "theme_name": theme.get("name"),
+        "theme_path": str(theme_path) if theme_path else None,
+        "theme_notes": notes,
     }
 
 

@@ -614,18 +614,238 @@ def add_entity_table(tom: Any, logical_name: str, *, schema_name: str = "dbo") -
             tom.add_table(name=logical_name)
         else:
             raise AttributeError("tom.add_table is not available")
-        if hasattr(tom, "add_entity_partition"):
-            try:
-                tom.add_entity_partition(
-                    table_name=logical_name,
-                    entity_name=logical_name,
-                    schema_name=schema_name,
-                )
-            except TypeError:
-                tom.add_entity_partition(logical_name, logical_name, schema_name)
+        bind_entity_partition(tom, logical_name, schema_name=schema_name)
         return "added"
     except Exception as exc:
         return f"error: {exc}"
+
+
+def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str = "dbo") -> str:
+    """Bind or rebind a Direct Lake entity partition so refresh can frame real columns."""
+    table_name = resolve_table_name(tom, logical_name) or logical_name
+    fn = getattr(tom, "add_entity_partition", None)
+    if not callable(fn):
+        return "error: tom.add_entity_partition is not available"
+    try:
+        fn(table_name=table_name, entity_name=logical_name, schema_name=schema_name)
+        return "bound"
+    except TypeError:
+        try:
+            fn(table_name, logical_name, schema_name)
+            return "bound"
+        except Exception as exc:
+            if "already" in str(exc).lower():
+                return "present"
+            return f"error: {exc}"
+    except Exception as exc:
+        if "already" in str(exc).lower():
+            return "present"
+        return f"error: {exc}"
+
+
+def tom_column_is_rownumber(col: Any) -> bool:
+    type_name = str(getattr(col, "Type", "") or "")
+    name = str(getattr(col, "Name", "") or "")
+    return "rownumber" in type_name.lower() or name.lower().replace(" ", "") in {
+        "rownumber",
+        "rownumber-0",
+        "rownumbercolumn",
+    }
+
+
+def tom_source_column(col: Any) -> str | None:
+    if tom_column_is_rownumber(col):
+        return None
+    for attr in ("SourceColumn", "sourceColumn", "source_column"):
+        value = getattr(col, attr, None)
+        if value:
+            return str(value)
+    type_name = str(getattr(col, "Type", "Data") or "Data")
+    if type_name.lower() in {"data", ""}:
+        name = str(getattr(col, "Name", "") or "")
+        return name or None
+    return None
+
+
+def tom_column_spark_type(col: Any) -> str:
+    dtype = getattr(col, "DataType", None)
+    token = str(getattr(dtype, "name", dtype) or "string").lower()
+    if token in {"int64", "int64type"} or "int64" in token:
+        return "bigint"
+    if "int" in token:
+        return "int"
+    if any(part in token for part in ("double", "decimal", "currency", "float", "real")):
+        return "double"
+    if "bool" in token:
+        return "boolean"
+    if "date" in token or "time" in token:
+        return "timestamp"
+    if "binary" in token:
+        return "binary"
+    return "string"
+
+
+def table_data_column_names(table: Any) -> set[str]:
+    names: set[str] = set()
+    for col in getattr(table, "Columns", []) or []:
+        if tom_column_is_rownumber(col):
+            continue
+        src = tom_source_column(col)
+        if src:
+            names.add(src)
+        name = getattr(col, "Name", None)
+        if name:
+            names.add(str(name))
+    return names
+
+
+def collect_tom_required_source_columns(tom: Any) -> dict[str, dict[str, str]]:
+    """logical table name -> {sourceColumn: spark type} from the live model."""
+    required: dict[str, dict[str, str]] = {}
+    for table in tom.model.Tables:
+        logical = logical_table_name(table.Name)
+        cols: dict[str, str] = {}
+        for col in getattr(table, "Columns", []) or []:
+            src = tom_source_column(col)
+            if not src:
+                continue
+            cols[src] = tom_column_spark_type(col)
+        if cols:
+            required[logical] = cols
+    return required
+
+
+def _fill_diagnostics_paid_transfer(spark: Any, frame: "Any") -> "Any":
+    from moneyball_fabric.lakehouse import read_spark_table_as_pandas, table_exists
+    from moneyball_fabric.valuation import attach_paid_transfer_diagnostics
+
+    paid = None
+    if spark is not None and table_exists(spark, "fact_paid_transfer_eval"):
+        try:
+            paid = read_spark_table_as_pandas(spark, "fact_paid_transfer_eval")
+        except Exception:
+            paid = None
+    return attach_paid_transfer_diagnostics(frame, paid)
+
+
+def reconcile_delta_to_tom(
+    spark: Any,
+    tom: Any,
+    *,
+    extra_required: dict[str, dict[str, str]] | None = None,
+    max_overwrite_rows: int = 200_000,
+) -> dict[str, Any]:
+    """Add any Direct Lake sourceColumn that Delta still lacks, before refresh.
+
+    Computes paid_transfer_* from fact_paid_transfer_eval when possible; otherwise
+    writes a typed null. Never invents 0.
+    """
+    from moneyball_fabric.lakehouse import (
+        add_delta_columns,
+        align_frame_to_columns,
+        delta_column_types,
+        read_spark_table_as_pandas,
+        table_exists,
+        write_delta_table,
+    )
+    from moneyball_fabric.valuation import FACT_MODEL_DIAGNOSTICS_COLUMNS
+
+    required = collect_tom_required_source_columns(tom)
+    extras = extra_required or {"fact_model_diagnostics": FACT_MODEL_DIAGNOSTICS_COLUMNS}
+    for table_name, cols in extras.items():
+        required[table_name] = {**cols, **required.get(table_name, {})}
+
+    added: dict[str, list[str]] = {}
+    computed: dict[str, list[str]] = {}
+    skipped: list[str] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for table_name, cols in required.items():
+        logical = logical_table_name(table_name)
+        if logical in seen:
+            continue
+        seen.add(logical)
+        if spark is None or not table_exists(spark, logical):
+            skipped.append(logical)
+            continue
+        existing = delta_column_types(spark, logical)
+        missing = {col: dtype for col, dtype in cols.items() if col not in existing}
+        if not missing:
+            continue
+        try:
+            n_rows = None
+            try:
+                n_rows = int(spark.table(logical).count())
+            except Exception:
+                n_rows = None
+            small = logical in {
+                "fact_model_diagnostics",
+                "gold_model_diagnostics",
+                "gold_model_health",
+                "gold_sprint_metrics",
+                "gold_data_quality_results",
+            } or (n_rows is not None and n_rows <= max_overwrite_rows)
+            if small:
+                frame = read_spark_table_as_pandas(spark, logical)
+                computed_cols: list[str] = []
+                if logical == "fact_model_diagnostics":
+                    before = set(frame.columns)
+                    frame = _fill_diagnostics_paid_transfer(spark, frame)
+                    computed_cols = [
+                        col
+                        for col in ("paid_transfer_mae_eur", "paid_transfer_n")
+                        if col in missing or col not in before
+                    ]
+                still_missing = {col: dtype for col, dtype in missing.items() if col not in frame.columns}
+                frame = align_frame_to_columns(frame, still_missing)
+                write_delta_table(frame, logical, spark=spark)
+                added[logical] = sorted(missing)
+                if computed_cols:
+                    computed[logical] = computed_cols
+            else:
+                added[logical] = add_delta_columns(spark, logical, missing)
+        except Exception as exc:
+            errors.append(f"{logical}: {type(exc).__name__}: {exc}")
+    return {
+        "delta_columns_added": added,
+        "delta_columns_computed": computed,
+        "delta_tables_skipped": skipped,
+        "delta_reconcile_errors": errors,
+    }
+
+
+def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[str, Any]:
+    """Rebind entity partitions that still only expose RowNumber after a failed refresh."""
+    from moneyball_fabric.lakehouse import delta_column_types, table_exists
+
+    rebound: list[str] = []
+    still_unframed: list[str] = []
+    already_framed: list[str] = []
+    for table in tom.model.Tables:
+        logical = logical_table_name(table.Name)
+        data_cols = {name for name in table_data_column_names(table) if name.lower() != "rownumber"}
+        if data_cols:
+            already_framed.append(logical)
+            continue
+        if spark is None or not table_exists(spark, logical):
+            still_unframed.append(logical)
+            continue
+        delta_cols = [
+            name for name in delta_column_types(spark, logical) if name.lower() != "rownumber"
+        ]
+        if not delta_cols:
+            still_unframed.append(logical)
+            continue
+        status = bind_entity_partition(tom, logical)
+        if status.startswith("error"):
+            still_unframed.append(f"{logical}: {status}")
+        else:
+            rebound.append(logical)
+    return {
+        "rebound_partitions": rebound,
+        "still_unframed": still_unframed,
+        "already_framed": already_framed,
+    }
 
 
 def add_tables_via_labs(

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-BUILD_ID = "0.2.4-20261202-09-live-fixes"
+BUILD_ID = "0.2.5-20261202-dl-reconcile"
 
 REQUIRED_MODULE_FILES: tuple[str, ...] = (
     "_build.py",

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -13,6 +15,8 @@ from moneyball_fabric.semantic import (
     iter_report_field_refs,
     logical_table_name,
     measure_vertipaq_size,
+    reconcile_delta_to_tom,
+    reframe_unframed_entity_tables,
     upsert_calculation_group,
     upsert_measures,
     validate_report_refs,
@@ -31,11 +35,12 @@ class _Measure:
 
 
 class _Column:
-    def __init__(self, name, table, data_type="Int64"):
+    def __init__(self, name, table, data_type="Int64", source_column=None, col_type="Data"):
         self.Name = name
         self.Table = table
-        self.Type = "Data"
+        self.Type = col_type
         self.DataType = data_type
+        self.SourceColumn = source_column if source_column is not None else name
         self.SummarizeBy = "Sum"
         self.IsHidden = False
         self.FormatString = ""
@@ -84,6 +89,7 @@ class _Tom:
         self.added_tables = []
         self.added_calc_groups = []
         self.added_calc_items = []
+        self.added_partitions = []
 
     def all_measures(self):
         for table in self.model.Tables:
@@ -108,6 +114,7 @@ class _Tom:
         self.model.Tables.append(_Table(name))
 
     def add_entity_partition(self, **kwargs):
+        self.added_partitions.append(kwargs)
         return kwargs
 
     def add_calculation_group(self, name, description=None, precedence=None):
@@ -447,3 +454,107 @@ def test_required_direct_lake_tables_include_live_diagnostics_name():
     assert "fact_model_diagnostics" in REQUIRED_DIRECT_LAKE_TABLES
     assert "gold_model_diagnostics" in REQUIRED_DIRECT_LAKE_TABLES
     assert logical_table_name("dbo.dim_league_tier") == "dim_league_tier"
+
+
+class _DeltaSDF:
+    def __init__(self, frame: pd.DataFrame):
+        self._frame = frame
+        self.columns = list(frame.columns)
+        fields = []
+        for col in frame.columns:
+            simple = "double" if pd.api.types.is_numeric_dtype(frame[col]) else "string"
+            fields.append(SimpleNamespace(name=col, dataType=SimpleNamespace(simpleString=lambda s=simple: s)))
+        self.schema = SimpleNamespace(fields=fields)
+
+    def count(self):
+        return len(self._frame)
+
+    def toPandas(self):
+        return self._frame.copy()
+
+    def withColumn(self, name, _expr):
+        return self
+
+
+class _DeltaWriter:
+    def __init__(self, spark, frame):
+        self._spark = spark
+        self._frame = frame
+
+    def format(self, *_args, **_kwargs):
+        return self
+
+    def mode(self, *_args, **_kwargs):
+        return self
+
+    def option(self, *_args, **_kwargs):
+        return self
+
+    def saveAsTable(self, name):
+        self._spark.tables[name] = self._frame.copy()
+        self._spark.written[name] = self._frame.copy()
+
+
+class _WriteSDF(_DeltaSDF):
+    def __init__(self, spark, frame):
+        super().__init__(frame)
+        self._spark = spark
+
+    @property
+    def write(self):
+        return _DeltaWriter(self._spark, self._frame)
+
+
+class _DeltaSpark:
+    def __init__(self, tables):
+        self.tables = {k: v.copy() for k, v in tables.items()}
+        self.written = {}
+        self.conf = SimpleNamespace(set=lambda *a, **k: None)
+
+    def table(self, name):
+        if name not in self.tables:
+            raise RuntimeError(f"missing {name}")
+        return _DeltaSDF(self.tables[name])
+
+    def createDataFrame(self, frame):
+        return _WriteSDF(self, frame)
+
+
+def test_reconcile_delta_adds_paid_transfer_columns_from_eval():
+    diag = pd.DataFrame(
+        {
+            "model_name": ["xgboost", "ols"],
+            "model_version": ["adv-1", "adv-1"],
+            "split_name": ["test", "test"],
+            "mae_eur": [1.0, 2.0],
+        }
+    )
+    paid = pd.DataFrame({"abs_error_eur": [10.0, 30.0]})
+    spark = _DeltaSpark({"fact_model_diagnostics": diag, "fact_paid_transfer_eval": paid})
+    table = _Table(
+        "fact_model_diagnostics",
+        columns=("model_name", "model_version", "split_name", "mae_eur", "paid_transfer_mae_eur", "paid_transfer_n"),
+    )
+    table.Columns[-2].DataType = "Double"
+    table.Columns[-1].DataType = "Int64"
+    tom = _Tom([table])
+    out = reconcile_delta_to_tom(spark, tom)
+    written = spark.written["fact_model_diagnostics"]
+    assert "paid_transfer_mae_eur" in written.columns
+    assert "paid_transfer_n" in written.columns
+    tree_row = written[written["model_name"] == "xgboost"].iloc[0]
+    assert tree_row["paid_transfer_mae_eur"] == 20.0
+    assert tree_row["paid_transfer_n"] == 2
+    assert "fact_model_diagnostics" in out["delta_columns_added"]
+
+
+def test_reframe_rebinds_rownumber_only_tables_when_delta_has_columns():
+    table = _Table("fact_player_similarity")
+    table.Columns = [_Column("RowNumber", table, col_type="RowNumber", source_column="")]
+    tom = _Tom([table])
+    spark = _DeltaSpark(
+        {"fact_player_similarity": pd.DataFrame({"target_player_id": [1], "similar_player_id": [2]})}
+    )
+    out = reframe_unframed_entity_tables(tom, spark)
+    assert out["rebound_partitions"] == ["fact_player_similarity"]
+    assert tom.added_partitions
