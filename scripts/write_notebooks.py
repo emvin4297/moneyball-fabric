@@ -996,7 +996,8 @@ def main() -> None:
     write("02_silver_transform.ipynb", NB02)
     write("03_gold_star_schema.ipynb", NB03)
     write("04_ml_fair_value_models.ipynb", NB04)
-    write("05_sempy_labs_governance.ipynb", NB05)
+    # notebooks/05_sempy_labs_governance.ipynb is the live Fabric-verified notebook
+    # (Moneyball-Fabric-Showcase, 2026-12-02 polish). Do not regenerate it here.
 
 
 if __name__ == "__main__":

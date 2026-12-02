@@ -77,18 +77,34 @@ def test_ml_notebook_installs_shap_immediately_after_title():
 
 def test_governance_notebook_targets_live_fabric_workspace():
     code = _notebook_code("05_sempy_labs_governance.ipynb")
-    assert 'WORKSPACE = "Moneyball-Fabric-Showcase"' in code
-    assert 'LAKEHOUSE = "lh_moneyball"' in code
-    assert 'DATASET = "Moneyball Fair Value"' in code
-    assert "generate_direct_lake_semantic_model" in code
-    assert "source_type=" in code and "Lakehouse" in code
-    assert "skipped_not_fabric" in code
-    assert "FallbackReasonID" in code
+    assert "Moneyball-Fabric-Showcase" in code
+    assert "lh_moneyball" in code
+    assert "Moneyball Fair Value" in code
+    assert "Moneyball Fair Value Showcase" in code
+    assert "Players Evaluated" in code
+    assert "is_latest_snapshot" in code
+    assert "International Caps" in code
+    assert "Minutes Played (Prev. Season)" in code
+    assert "run_model_bpa" in code
+    assert "check_fallback_reason" in code
     assert "❌" in code and "🔴" in code
     assert "⚠" in code and "🟡" in code
     assert "ℹ" in code and "🔵" in code
-    assert "Players Evaluated" in code
-    assert code.count("STAR_RELATIONSHIPS") >= 1
+    assert "BPA_BASELINE_WARNINGS = 179" in code
+
+
+def test_docs_assets_contain_live_report_screenshots():
+    assets = REPO / "docs" / "assets"
+    for name in (
+        "report-p1-executive-overview.png",
+        "report-p2-undervalued-scouting.png",
+        "report-p3-model-explainability.png",
+        "report-p4-club-transfer-efficiency.png",
+        "direct-lake-star-schema.png",
+    ):
+        path = assets / name
+        assert path.exists(), f"missing {name}"
+        assert path.stat().st_size > 10_000, f"{name} looks empty"
 
 
 def test_spark_notebooks_use_nulltype_safe_pandas_reader():

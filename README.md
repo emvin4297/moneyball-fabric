@@ -8,6 +8,30 @@ The repository implements a Medallion Lakehouse, a leakage-safe temporal train/v
 
 Notebooks still compute scores at runtime and write them to Gold. The **Verified Benchmark Results** section below is a frozen copy of one live R2 run (`scripts/r2_validation.py`, 2 December 2026 UTC) — it contains only numbers produced by that run.
 
+## Showcase Preview
+
+Live Dark-First Power BI report **Moneyball Fair Value Showcase** in workspace `Moneyball-Fabric-Showcase`, bound to Direct Lake on OneLake semantic model **Moneyball Fair Value**.
+
+**Page 1 — Executive Overview.** Latest-snapshot market value versus LightGBM fair value by league, plus the most undervalued test-split players.
+
+![Executive Overview](docs/assets/report-p1-executive-overview.png)
+
+**Page 2 — Undervalued XI & Scouting.** Single-row scouting shortlist (`Player`, `Position`, `Club`) with human-readable primary SHAP drivers.
+
+![Undervalued XI & Scouting](docs/assets/report-p2-undervalued-scouting.png)
+
+**Page 3 — Model Explainability.** OLS vs LightGBM diagnostics across splits, and top-3 SHAP drivers per player (`Primary Driver`, `Secondary Driver`, `Third Driver`) with one row per player.
+
+![Model Explainability](docs/assets/report-p3-model-explainability.png)
+
+**Page 4 — Club Transfer Efficiency.** Buying-club paid fees, transfer surplus, and efficiency on evaluated paid transfers.
+
+![Club Transfer Efficiency](docs/assets/report-p4-club-transfer-efficiency.png)
+
+**Direct Lake star schema** in the Fabric model view over Lakehouse `lh_moneyball`.
+
+![Direct Lake star schema](docs/assets/direct-lake-star-schema.png)
+
 ## Architecture
 
 ![Architecture](docs/architecture.svg)
@@ -57,6 +81,7 @@ powerbi/semantic_model/   # Direct Lake TMDL
 powerbi/theme/            # Dark-first Power BI theme (personal brand kit)
 powerbi/report_blueprint.md
 docs/architecture.svg
+docs/assets/              # Live Fabric report + star-schema screenshots
 ```
 
 ## Fair-value methodology
@@ -216,15 +241,16 @@ Frozen from the live Microsoft Fabric workspace. **Not invented.**
 | LightGBM test 2025/26 | Log R² **0.542**, MedAE **€3.62M** |
 | OLS test 2025/26 | Log R² **0.387**, MedAE **€4.02M** |
 | OLS peak age | **22.61** |
-| Fair-value rows | **66,112** with populated SHAP drivers |
-| SHAP primary driver counts | `international_caps` 33,634 · `minutes_lag` 21,536 · `age` 7,149 · `league_GB1` 2,733 · `assists_per90_lag` 585 · `goals_per90_lag` 434 |
+| Fair-value rows | **66,112** across **7,655** players, each with strictly one `is_latest_snapshot = True` |
+| SHAP labels | `International Caps`, `Minutes Played (Prev. Season)`, `Player Age`, `Premier League`, `Assists / 90 (Prev. Season)`, `Goals / 90 (Prev. Season)` |
 | Paid transfers evaluated | **3,437** (MAE **€7.15M**) |
 | Semantic model | Direct Lake on OneLake **Moneyball Fair Value** — 11 Gold tables, 21 relationships, 13 DAX measures |
 | Semi-additive latest snapshot (test split) | **2,057** players · **€28.53B** market value · **€16.18B** fair value |
 | Direct Lake fallback | **0** tables (`FallbackReasonID` 0) |
-| VertiPaq | **6.0 MB** |
-| BPA | **0** errors / **179** warnings / **498** info |
-| Report | Dark-First **Moneyball Fair Value Showcase** — `Executive Overview`, `Undervalued XI & Scouting`, `Model Explainability`, `Club Transfer Efficiency` |
+| VertiPaq | **5.95 MB** (6,242,328 bytes) |
+| BPA (post-hardening) | **0** errors / **73** warnings / **428** info |
+| BPA hardening | Automated TOM via `sempy_labs`: warnings **179 → 73** (**−106** / **−59.2%**) |
+| Report | Dark-First **Moneyball Fair Value Showcase** — `Executive Overview`, `Undervalued XI & Scouting`, `Model Explainability`, `Club Transfer Efficiency`. Display headers `Player`, `Position`, `Club`, `Primary Driver`, `Secondary Driver`, `Third Driver`; Page 3 is one row per player. |
 
 ## Local tests
 
