@@ -1,0 +1,93 @@
+table fact_player_season_stats
+	lineageTag: c3000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: c3000000-0000-4000-8000-000000000101
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: c3000000-0000-4000-8000-000000000102
+
+	column competition_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: competition_id
+		lineageTag: c3000000-0000-4000-8000-000000000103
+
+	column club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: club_id
+		lineageTag: c3000000-0000-4000-8000-000000000104
+
+	column appearances
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: appearances
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000105
+
+	column minutes
+		dataType: double
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: minutes
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000106
+
+	column goals
+		dataType: double
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: goals
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000107
+
+	column assists
+		dataType: double
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: assists
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000108
+
+	column goals_per90
+		dataType: double
+		formatString: 0.00
+		summarizeBy: average
+		sourceColumn: goals_per90
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000109
+
+	column assists_per90
+		dataType: double
+		formatString: 0.00
+		summarizeBy: average
+		sourceColumn: assists_per90
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000110
+
+	column appearance_share
+		dataType: double
+		formatString: 0.0%
+		summarizeBy: average
+		sourceColumn: appearance_share
+		displayFolder: Performance
+		lineageTag: c3000000-0000-4000-8000-000000000111
+
+	partition fact_player_season_stats = entity
+		mode: directLake
+		source
+			entityName: fact_player_season_stats
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

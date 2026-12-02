@@ -1,0 +1,52 @@
+table fact_model_diagnostics
+	lineageTag: c6000000-0000-4000-8000-000000000001
+
+	column model_name
+		dataType: string
+		sourceColumn: model_name
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000101
+
+	column model_version
+		dataType: string
+		sourceColumn: model_version
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000102
+
+	column split_name
+		dataType: string
+		sourceColumn: split_name
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000103
+
+	column n_rows
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: n_rows
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000104
+
+	column mae_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: average
+		sourceColumn: mae_eur
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000105
+
+	column r2_log
+		dataType: double
+		formatString: 0.000
+		summarizeBy: average
+		sourceColumn: r2_log
+		displayFolder: Model Quality
+		lineageTag: c6000000-0000-4000-8000-000000000106
+
+	partition fact_model_diagnostics = entity
+		mode: directLake
+		source
+			entityName: fact_model_diagnostics
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

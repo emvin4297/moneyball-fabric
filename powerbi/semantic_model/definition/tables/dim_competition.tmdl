@@ -1,0 +1,42 @@
+table dim_competition
+	lineageTag: b3000000-0000-4000-8000-000000000001
+
+	column competition_id
+		dataType: string
+		isKey
+		summarizeBy: none
+		sourceColumn: competition_id
+		lineageTag: b3000000-0000-4000-8000-000000000101
+
+	column name
+		dataType: string
+		sourceColumn: name
+		lineageTag: b3000000-0000-4000-8000-000000000102
+
+	column country_name
+		dataType: string
+		sourceColumn: country_name
+		lineageTag: b3000000-0000-4000-8000-000000000103
+
+	column league_name
+		dataType: string
+		sourceColumn: league_name
+		lineageTag: b3000000-0000-4000-8000-000000000104
+
+	column type
+		dataType: string
+		sourceColumn: type
+		lineageTag: b3000000-0000-4000-8000-000000000105
+
+	column is_top5_domestic
+		dataType: boolean
+		sourceColumn: is_top5_domestic
+		lineageTag: b3000000-0000-4000-8000-000000000106
+
+	partition dim_competition = entity
+		mode: directLake
+		source
+			entityName: dim_competition
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

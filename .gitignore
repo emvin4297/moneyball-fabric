@@ -1,0 +1,37 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.python-version
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Local extracts — never commit the Transfermarkt snapshot (~200 MB)
+data/
+*.csv
+*.csv.gz
+*.parquet
+*.duckdb
+spark-warehouse/
+metastore_db/
+derby.log
+
+# MLflow / model artifacts
+mlruns/
+mlartifacts/
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

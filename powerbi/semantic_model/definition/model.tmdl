@@ -1,0 +1,114 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = false
+annotation DirectLakeBehavior = 0
+annotation PBI_QueryOrder = ["DatabaseQuery"]
+
+	ref table dim_date
+	ref table dim_season
+	ref table dim_player
+	ref table dim_club
+	ref table dim_competition
+	ref table fact_player_valuation
+	ref table fact_transfer
+	ref table fact_player_season_stats
+	ref table fact_player_fair_value
+	ref table fact_paid_transfer_eval
+	ref table fact_model_diagnostics
+	ref table gold_model_health
+	ref table _Measures
+	ref cultureInfo en-US
+
+relationship rel_val_player
+	fromColumn: fact_player_valuation.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_val_club
+	fromColumn: fact_player_valuation.club_id
+	toColumn: dim_club.club_id
+
+relationship rel_val_competition
+	fromColumn: fact_player_valuation.competition_id
+	toColumn: dim_competition.competition_id
+
+relationship rel_val_season
+	fromColumn: fact_player_valuation.season
+	toColumn: dim_season.season
+
+relationship rel_val_date
+	fromColumn: fact_player_valuation.date_key
+	toColumn: dim_date.date_key
+
+relationship rel_fv_player
+	fromColumn: fact_player_fair_value.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_fv_club
+	fromColumn: fact_player_fair_value.club_id
+	toColumn: dim_club.club_id
+
+relationship rel_fv_competition
+	fromColumn: fact_player_fair_value.competition_id
+	toColumn: dim_competition.competition_id
+
+relationship rel_fv_season
+	fromColumn: fact_player_fair_value.season
+	toColumn: dim_season.season
+
+relationship rel_stats_player
+	fromColumn: fact_player_season_stats.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_stats_club
+	fromColumn: fact_player_season_stats.club_id
+	toColumn: dim_club.club_id
+
+relationship rel_stats_competition
+	fromColumn: fact_player_season_stats.competition_id
+	toColumn: dim_competition.competition_id
+
+relationship rel_stats_season
+	fromColumn: fact_player_season_stats.season
+	toColumn: dim_season.season
+
+relationship rel_xfer_player
+	fromColumn: fact_transfer.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_xfer_to_club
+	fromColumn: fact_transfer.to_club_id
+	toColumn: dim_club.club_id
+
+relationship rel_xfer_from_club
+	fromColumn: fact_transfer.from_club_id
+	toColumn: dim_club.club_id
+	isActive: false
+
+relationship rel_xfer_season
+	fromColumn: fact_transfer.season
+	toColumn: dim_season.season
+
+relationship rel_xfer_date
+	fromColumn: fact_transfer.date_key
+	toColumn: dim_date.date_key
+
+relationship rel_paid_player
+	fromColumn: fact_paid_transfer_eval.player_id
+	toColumn: dim_player.player_id
+
+relationship rel_paid_to_club
+	fromColumn: fact_paid_transfer_eval.to_club_id
+	toColumn: dim_club.club_id
+
+relationship rel_paid_date
+	fromColumn: fact_paid_transfer_eval.date_key
+	toColumn: dim_date.date_key
+	isActive: false
+

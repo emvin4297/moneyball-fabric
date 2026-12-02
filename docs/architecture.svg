@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 780" role="img" aria-labelledby="title desc">
+  <title id="title">Moneyball in Fabric architecture</title>
+  <desc id="desc">Open Transfermarkt data on Cloudflare R2 flows through Bronze, Silver and Gold Lakehouse layers into Fabric Data Science and a Direct Lake Power BI report.</desc>
+  <defs>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;family=JetBrains+Mono:wght@400;600&amp;family=Plus+Jakarta+Sans:wght@600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap');
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9FB1C6"/>
+    </marker>
+  </defs>
+  <rect width="1440" height="780" fill="#112A46"/>
+  <rect x="24" y="24" width="1392" height="732" rx="20" fill="#0C1D31" stroke="#2E5078" stroke-width="1.5"/>
+
+  <text x="56" y="78" font-family="Space Grotesk, Plus Jakarta Sans, sans-serif" font-size="28" font-weight="700" fill="#F4F4F6">Moneyball in Fabric</text>
+  <text x="56" y="108" font-family="Inter, sans-serif" font-size="15" fill="#9FB1C6">Football transfer-market fair-value modeling · Top-5 European leagues · Medallion Lakehouse</text>
+  <text x="56" y="132" font-family="JetBrains Mono, monospace" font-size="12" fill="#FFC857">snapshot cut-off · summer 2026 freeze · CC0 dcaribou/transfermarkt-datasets</text>
+
+  <!-- Stage 1 -->
+  <rect x="56" y="168" width="200" height="430" rx="16" fill="#112A46" stroke="#008080" stroke-width="2"/>
+  <text x="156" y="200" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#008080">OPEN DATA</text>
+  <rect x="76" y="220" width="160" height="90" rx="10" fill="#1B3A5C"/>
+  <text x="156" y="256" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#F4F4F6">Cloudflare R2</text>
+  <text x="156" y="276" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">.csv.gz  ·  no auth</text>
+  <rect x="76" y="328" width="160" height="110" rx="10" fill="#1B3A5C"/>
+  <text x="156" y="362" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">12 tables</text>
+  <text x="156" y="384" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">players · transfers</text>
+  <text x="156" y="400" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">valuations · games</text>
+  <text x="156" y="416" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">appearances · clubs</text>
+  <rect x="76" y="456" width="160" height="112" rx="10" fill="#1B3A5C" stroke="#FF6F59" stroke-width="1"/>
+  <text x="156" y="492" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#FF6F59">Cut-off note</text>
+  <text x="156" y="512" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">games ≤ 2026-07-06</text>
+  <text x="156" y="530" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">valuations ≤ 2026-06-12</text>
+  <text x="156" y="548" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">summer 2026 incomplete</text>
+
+  <line x1="256" y1="383" x2="300" y2="383" stroke="#9FB1C6" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 Bronze -->
+  <rect x="300" y="168" width="200" height="430" rx="16" fill="#112A46" stroke="#FF6F59" stroke-width="2"/>
+  <text x="400" y="200" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#FF6F59">BRONZE</text>
+  <rect x="320" y="220" width="160" height="150" rx="10" fill="#1B3A5C"/>
+  <text x="400" y="262" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#F4F4F6">Raw Delta</text>
+  <text x="400" y="284" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#9FB1C6">bronze_*</text>
+  <text x="400" y="304" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">full extract kept</text>
+  <text x="400" y="322" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">ETag · Last-Modified</text>
+  <text x="400" y="340" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">row_count at runtime</text>
+  <rect x="320" y="390" width="160" height="90" rx="10" fill="#1B3A5C"/>
+  <text x="400" y="426" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Notebook 01</text>
+  <text x="400" y="448" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#9FB1C6">01_bronze_ingest</text>
+  <rect x="320" y="500" width="160" height="68" rx="10" fill="#1B3A5C"/>
+  <text x="400" y="530" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">No Top-5 filter</text>
+  <text x="400" y="548" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">ingest metadata table</text>
+
+  <line x1="500" y1="383" x2="544" y2="383" stroke="#9FB1C6" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3 Silver -->
+  <rect x="544" y="168" width="200" height="430" rx="16" fill="#112A46" stroke="#9FB1C6" stroke-width="2"/>
+  <text x="644" y="200" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#9FB1C6">SILVER</text>
+  <rect x="564" y="220" width="160" height="170" rx="10" fill="#1B3A5C"/>
+  <text x="644" y="256" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#F4F4F6">Typed · aged</text>
+  <text x="644" y="278" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">fee: null / 0 / paid</text>
+  <text x="644" y="296" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">age at value / transfer</text>
+  <text x="644" y="314" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#9FB1C6">season stats + per-90</text>
+  <text x="644" y="332" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#FFC857">Top-5 L1 GB1 ES1 IT1 FR1</text>
+  <text x="644" y="350" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#FF6F59">summer 2026 flags</text>
+  <rect x="564" y="410" width="160" height="90" rx="10" fill="#1B3A5C"/>
+  <text x="644" y="446" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Notebook 02</text>
+  <text x="644" y="468" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#9FB1C6">02_silver_transform</text>
+  <rect x="564" y="520" width="160" height="48" rx="10" fill="#1B3A5C"/>
+  <text x="644" y="548" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#9FB1C6">silver_*</text>
+
+  <line x1="744" y1="383" x2="788" y2="383" stroke="#9FB1C6" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 Gold -->
+  <rect x="788" y="168" width="220" height="430" rx="16" fill="#112A46" stroke="#FFC857" stroke-width="2"/>
+  <text x="898" y="200" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#FFC857">GOLD STAR SCHEMA</text>
+  <rect x="808" y="220" width="180" height="150" rx="10" fill="#1B3A5C"/>
+  <text x="898" y="252" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Dimensions</text>
+  <text x="898" y="274" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">dim_player · dim_club</text>
+  <text x="898" y="292" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">dim_competition</text>
+  <text x="898" y="310" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">dim_season · dim_date</text>
+  <text x="898" y="336" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="#FFC857">V-Order · ZORDER</text>
+  <rect x="808" y="388" width="180" height="122" rx="10" fill="#1B3A5C"/>
+  <text x="898" y="420" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Facts</text>
+  <text x="898" y="442" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">fact_player_valuation</text>
+  <text x="898" y="458" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">fact_transfer</text>
+  <text x="898" y="474" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">fact_player_season_stats</text>
+  <text x="898" y="490" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">fact_player_fair_value</text>
+  <rect x="808" y="528" width="180" height="40" rx="10" fill="#1B3A5C"/>
+  <text x="898" y="553" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#9FB1C6">03_gold_star_schema</text>
+
+  <line x1="1008" y1="300" x2="1052" y2="300" stroke="#9FB1C6" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="1008" y1="470" x2="1052" y2="470" stroke="#9FB1C6" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5 DS + PBI -->
+  <rect x="1052" y="168" width="332" height="200" rx="16" fill="#112A46" stroke="#008080" stroke-width="2"/>
+  <text x="1218" y="200" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#008080">FABRIC DATA SCIENCE</text>
+  <rect x="1072" y="216" width="140" height="120" rx="10" fill="#1B3A5C"/>
+  <text x="1142" y="252" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">OLS baseline</text>
+  <text x="1142" y="272" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">log(MV) · age+age²</text>
+  <text x="1142" y="288" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">FE · lag stats</text>
+  <text x="1142" y="312" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#FFC857">coefs · SE · peak age</text>
+  <rect x="1224" y="216" width="140" height="120" rx="10" fill="#1B3A5C"/>
+  <text x="1294" y="252" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">LightGBM + SHAP</text>
+  <text x="1294" y="272" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">interactions</text>
+  <text x="1294" y="288" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">MLflow tracking</text>
+  <text x="1294" y="312" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#FFC857">04_ml_fair_value</text>
+
+  <rect x="1052" y="392" width="332" height="206" rx="16" fill="#112A46" stroke="#FFC857" stroke-width="2"/>
+  <text x="1218" y="424" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#FFC857">DIRECT LAKE + POWER BI</text>
+  <rect x="1072" y="440" width="140" height="130" rx="10" fill="#1B3A5C"/>
+  <text x="1142" y="476" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Semantic model</text>
+  <text x="1142" y="496" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">TMDL · DAX</text>
+  <text x="1142" y="512" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">sempy_labs BPA</text>
+  <text x="1142" y="528" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#9FB1C6">VertiPaq / framing</text>
+  <text x="1142" y="552" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#008080">05_sempy_labs</text>
+  <rect x="1224" y="440" width="140" height="130" rx="10" fill="#1B3A5C"/>
+  <text x="1294" y="468" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">4-page report</text>
+  <text x="1294" y="490" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">1 Executive</text>
+  <text x="1294" y="506" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">2 Undervalued XI</text>
+  <text x="1294" y="522" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">3 Explainability</text>
+  <text x="1294" y="538" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#9FB1C6">4 Club efficiency</text>
+  <text x="1294" y="556" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" fill="#FFC857">dark-first theme</text>
+
+  <text x="56" y="630" font-family="Inter, sans-serif" font-size="12" fill="#9FB1C6">Temporal split (no leakage): Train ≤ 2023/24  ·  Validation 2024/25  ·  Test 2025/26</text>
+  <text x="56" y="654" font-family="Inter, sans-serif" font-size="12" fill="#9FB1C6">Core logic lives in src/moneyball_fabric (unit-tested). Notebooks orchestrate Fabric Spark, Delta, MLflow and sempy_labs.</text>
+  <rect x="56" y="676" width="18" height="18" rx="4" fill="#008080"/>
+  <text x="82" y="690" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Teal #008080</text>
+  <rect x="200" y="676" width="18" height="18" rx="4" fill="#FF6F59"/>
+  <text x="226" y="690" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Coral #FF6F59</text>
+  <rect x="360" y="676" width="18" height="18" rx="4" fill="#FFC857"/>
+  <text x="386" y="690" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Gold #FFC857</text>
+  <rect x="520" y="676" width="18" height="18" rx="4" fill="#112A46" stroke="#9FB1C6"/>
+  <text x="546" y="690" font-family="Inter, sans-serif" font-size="12" fill="#F4F4F6">Deep Cloud Blue #112A46</text>
+</svg>

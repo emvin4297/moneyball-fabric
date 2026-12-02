@@ -1,0 +1,100 @@
+table dim_player
+	lineageTag: b1000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		isKey
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: b1000000-0000-4000-8000-000000000101
+
+	column name
+		dataType: string
+		sourceColumn: name
+		lineageTag: b1000000-0000-4000-8000-000000000102
+
+	column first_name
+		dataType: string
+		sourceColumn: first_name
+		lineageTag: b1000000-0000-4000-8000-000000000103
+
+	column last_name
+		dataType: string
+		sourceColumn: last_name
+		lineageTag: b1000000-0000-4000-8000-000000000104
+
+	column date_of_birth
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: date_of_birth
+		lineageTag: b1000000-0000-4000-8000-000000000105
+
+	column position
+		dataType: string
+		sourceColumn: position
+		lineageTag: b1000000-0000-4000-8000-000000000106
+
+	column sub_position
+		dataType: string
+		sourceColumn: sub_position
+		lineageTag: b1000000-0000-4000-8000-000000000107
+
+	column foot
+		dataType: string
+		sourceColumn: foot
+		lineageTag: b1000000-0000-4000-8000-000000000108
+
+	column height_in_cm
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: height_in_cm
+		lineageTag: b1000000-0000-4000-8000-000000000109
+
+	column country_of_citizenship
+		dataType: string
+		sourceColumn: country_of_citizenship
+		lineageTag: b1000000-0000-4000-8000-000000000110
+
+	column international_caps
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: international_caps
+		displayFolder: International
+		lineageTag: b1000000-0000-4000-8000-000000000111
+
+	column international_goals
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: international_goals
+		displayFolder: International
+		lineageTag: b1000000-0000-4000-8000-000000000112
+
+	column current_club_name
+		dataType: string
+		sourceColumn: current_club_name
+		lineageTag: b1000000-0000-4000-8000-000000000113
+
+	column league_name
+		dataType: string
+		sourceColumn: league_name
+		lineageTag: b1000000-0000-4000-8000-000000000114
+
+	column market_value_in_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: market_value_in_eur
+		displayFolder: Valuation
+		lineageTag: b1000000-0000-4000-8000-000000000115
+
+	partition dim_player = entity
+		mode: directLake
+		source
+			entityName: dim_player
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

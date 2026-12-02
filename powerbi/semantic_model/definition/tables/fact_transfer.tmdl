@@ -1,0 +1,110 @@
+table fact_transfer
+	lineageTag: c2000000-0000-4000-8000-000000000001
+
+	column transfer_id
+		dataType: string
+		isKey
+		summarizeBy: none
+		sourceColumn: transfer_id
+		lineageTag: c2000000-0000-4000-8000-000000000101
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: c2000000-0000-4000-8000-000000000102
+
+	column transfer_date
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: transfer_date
+		lineageTag: c2000000-0000-4000-8000-000000000103
+
+	column date_key
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: date_key
+		lineageTag: c2000000-0000-4000-8000-000000000104
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: c2000000-0000-4000-8000-000000000105
+
+	column from_club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: from_club_id
+		lineageTag: c2000000-0000-4000-8000-000000000106
+
+	column to_club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: to_club_id
+		lineageTag: c2000000-0000-4000-8000-000000000107
+
+	column transfer_fee
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: transfer_fee
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000108
+
+	column fee_class
+		dataType: string
+		sourceColumn: fee_class
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000109
+
+	column is_paid_transfer
+		dataType: boolean
+		sourceColumn: is_paid_transfer
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000110
+
+	column is_free_transfer
+		dataType: boolean
+		sourceColumn: is_free_transfer
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000111
+
+	column is_unknown_fee
+		dataType: boolean
+		sourceColumn: is_unknown_fee
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000112
+
+	column is_incomplete_summer_2026
+		dataType: boolean
+		sourceColumn: is_incomplete_summer_2026
+		displayFolder: Data Quality
+		lineageTag: c2000000-0000-4000-8000-000000000113
+
+	column is_post_snapshot_cutoff
+		dataType: boolean
+		sourceColumn: is_post_snapshot_cutoff
+		displayFolder: Data Quality
+		lineageTag: c2000000-0000-4000-8000-000000000114
+
+	column market_value_in_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: market_value_in_eur
+		displayFolder: Transfers
+		lineageTag: c2000000-0000-4000-8000-000000000115
+
+	partition fact_transfer = entity
+		mode: directLake
+		source
+			entityName: fact_transfer
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

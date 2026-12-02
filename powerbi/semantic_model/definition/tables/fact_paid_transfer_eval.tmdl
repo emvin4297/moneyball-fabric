@@ -1,0 +1,77 @@
+table fact_paid_transfer_eval
+	lineageTag: c5000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: c5000000-0000-4000-8000-000000000101
+
+	column to_club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: to_club_id
+		lineageTag: c5000000-0000-4000-8000-000000000109
+
+	column transfer_date
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: transfer_date
+		lineageTag: c5000000-0000-4000-8000-000000000102
+
+	column date_key
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: date_key
+		lineageTag: c5000000-0000-4000-8000-000000000103
+
+	column transfer_fee
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: transfer_fee
+		displayFolder: Transfers
+		lineageTag: c5000000-0000-4000-8000-000000000104
+
+	column fair_value_tree_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: fair_value_tree_eur
+		displayFolder: Transfers
+		lineageTag: c5000000-0000-4000-8000-000000000105
+
+	column transfer_surplus_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: transfer_surplus_eur
+		displayFolder: Transfers
+		lineageTag: c5000000-0000-4000-8000-000000000106
+
+	column transfer_surplus_pct
+		dataType: double
+		formatString: 0.0%
+		summarizeBy: average
+		sourceColumn: transfer_surplus_pct
+		displayFolder: Transfers
+		lineageTag: c5000000-0000-4000-8000-000000000107
+
+	column abs_error_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: average
+		sourceColumn: abs_error_eur
+		displayFolder: Model
+		lineageTag: c5000000-0000-4000-8000-000000000108
+
+	partition fact_paid_transfer_eval = entity
+		mode: directLake
+		source
+			entityName: fact_paid_transfer_eval
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

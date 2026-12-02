@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "Moneyball Fair Value"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "7e4c1a90-6b2d-4f11-9c3a-21b8d0a5e6f4"
+  }
+}

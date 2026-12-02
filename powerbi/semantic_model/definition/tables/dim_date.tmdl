@@ -1,0 +1,71 @@
+table dim_date
+	dataCategory: Time
+	lineageTag: b5000000-0000-4000-8000-000000000001
+
+	column date_key
+		dataType: int64
+		isKey
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: date_key
+		lineageTag: b5000000-0000-4000-8000-000000000101
+
+	column date
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: date
+		dataCategory: Years
+		lineageTag: b5000000-0000-4000-8000-000000000102
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column year
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: year
+		lineageTag: b5000000-0000-4000-8000-000000000103
+
+	column month
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: month
+		lineageTag: b5000000-0000-4000-8000-000000000104
+
+	column month_name
+		dataType: string
+		sourceColumn: month_name
+		lineageTag: b5000000-0000-4000-8000-000000000105
+
+	column quarter
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: quarter
+		lineageTag: b5000000-0000-4000-8000-000000000106
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: b5000000-0000-4000-8000-000000000107
+
+	column season_label
+		dataType: string
+		sourceColumn: season_label
+		lineageTag: b5000000-0000-4000-8000-000000000108
+
+	column is_weekend
+		dataType: boolean
+		sourceColumn: is_weekend
+		lineageTag: b5000000-0000-4000-8000-000000000109
+
+	partition dim_date = entity
+		mode: directLake
+		source
+			entityName: dim_date
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

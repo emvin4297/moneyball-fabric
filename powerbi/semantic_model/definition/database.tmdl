@@ -1,0 +1,5 @@
+database
+	compatibilityLevel: 1604
+
+annotation PBI_ProTooling = ["DevMode"]
+

@@ -1,0 +1,145 @@
+{
+  "name": "Emil Dark First",
+  "dataColors": [
+    "#008080",
+    "#FF6F59",
+    "#FFC857",
+    "#2E5078",
+    "#9FB1C6",
+    "#1B3A5C",
+    "#F4F4F6",
+    "#0C1D31"
+  ],
+  "foreground": "#F4F4F6",
+  "foregroundNeutralSecondary": "#9FB1C6",
+  "foregroundNeutralTertiary": "#2E5078",
+  "background": "#112A46",
+  "backgroundLight": "#1B3A5C",
+  "backgroundNeutral": "#0C1D31",
+  "tableAccent": "#008080",
+  "good": "#008080",
+  "neutral": "#FFC857",
+  "bad": "#FF6F59",
+  "maximum": "#008080",
+  "center": "#FFC857",
+  "minimum": "#FF6F59",
+  "textClasses": {
+    "callout": {
+      "fontFace": "Space Grotesk",
+      "color": "#FFFFFF",
+      "fontSize": 45
+    },
+    "title": {
+      "fontFace": "Plus Jakarta Sans",
+      "color": "#F4F4F6",
+      "fontSize": 12
+    },
+    "header": {
+      "fontFace": "Plus Jakarta Sans",
+      "color": "#F4F4F6",
+      "fontSize": 12
+    },
+    "label": {
+      "fontFace": "Inter",
+      "color": "#F4F4F6",
+      "fontSize": 10
+    }
+  },
+  "visualStyles": {
+    "*": {
+      "*": {
+        "background": [{ "color": { "solid": { "color": "#0C1D31" } } }],
+        "border": [{ "color": { "solid": { "color": "#2E5078" } }, "show": true }],
+        "visualHeader": [
+          {
+            "foreground": { "solid": { "color": "#F4F4F6" } },
+            "background": { "solid": { "color": "#1B3A5C" } },
+            "border": { "solid": { "color": "#2E5078" } }
+          }
+        ],
+        "outspacePane": [
+          {
+            "backgroundColor": { "solid": { "color": "#112A46" } },
+            "foreground": { "solid": { "color": "#F4F4F6" } }
+          }
+        ],
+        "filterCard": [
+          {
+            "$id": "Applied",
+            "transparency": 0,
+            "backgroundColor": { "solid": { "color": "#1B3A5C" } },
+            "foregroundColor": { "solid": { "color": "#F4F4F6" } },
+            "borderColor": { "solid": { "color": "#008080" } }
+          },
+          {
+            "$id": "Available",
+            "transparency": 0,
+            "backgroundColor": { "solid": { "color": "#0C1D31" } },
+            "foregroundColor": { "solid": { "color": "#9FB1C6" } },
+            "borderColor": { "solid": { "color": "#2E5078" } }
+          }
+        ]
+      }
+    },
+    "page": {
+      "*": {
+        "background": [{ "color": { "solid": { "color": "#112A46" } }, "transparency": 0 }],
+        "outspace": [{ "color": { "solid": { "color": "#0C1D31" } } }]
+      }
+    },
+    "card": {
+      "*": {
+        "labels": [{ "color": { "solid": { "color": "#9FB1C6" } }, "fontFamily": "Inter" }],
+        "calloutValue": [
+          { "color": { "solid": { "color": "#FFFFFF" } }, "fontFamily": "Space Grotesk" }
+        ]
+      }
+    },
+    "slicer": {
+      "*": {
+        "items": [
+          {
+            "fontColor": { "solid": { "color": "#F4F4F6" } },
+            "background": { "solid": { "color": "#1B3A5C" } },
+            "fontFamily": "Inter"
+          }
+        ],
+        "header": [
+          {
+            "fontColor": { "solid": { "color": "#FFC857" } },
+            "fontFamily": "Plus Jakarta Sans"
+          }
+        ]
+      }
+    },
+    "tableEx": {
+      "*": {
+        "columnHeaders": [
+          {
+            "fontColor": { "solid": { "color": "#F4F4F6" } },
+            "backColor": { "solid": { "color": "#1B3A5C" } },
+            "fontFamily": "Plus Jakarta Sans"
+          }
+        ],
+        "values": [
+          {
+            "fontColor": { "solid": { "color": "#F4F4F6" } },
+            "backColor": { "solid": { "color": "#0C1D31" } },
+            "fontFamily": "Inter"
+          }
+        ]
+      }
+    },
+    "pivotTable": {
+      "*": {
+        "columnHeaders": [
+          {
+            "fontColor": { "solid": { "color": "#F4F4F6" } },
+            "backColor": { "solid": { "color": "#1B3A5C" } },
+            "fontFamily": "Plus Jakarta Sans"
+          }
+        ]
+      }
+    }
+  }
+}

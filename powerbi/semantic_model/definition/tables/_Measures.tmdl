@@ -1,0 +1,102 @@
+table _Measures
+	lineageTag: d0000000-0000-4000-8000-000000000001
+
+	measure 'Market Value EUR' = ```
+			SUM ( fact_player_fair_value[market_value_in_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000201
+
+	measure 'Fair Value EUR' = ```
+			SUM ( fact_player_fair_value[fair_value_tree_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000202
+
+	measure 'Fair Value OLS EUR' = ```
+			SUM ( fact_player_fair_value[fair_value_ols_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000203
+
+	measure 'Valuation Gap EUR' = ```
+			SUM ( fact_player_fair_value[valuation_gap_tree_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000204
+
+	measure 'Valuation Gap %' = ```
+			DIVIDE ( [Valuation Gap EUR], [Market Value EUR] )
+			```
+		formatString: 0.0%
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000205
+
+	measure 'Undervalued Score' = ```
+			AVERAGE ( fact_player_fair_value[undervalued_zscore] )
+			```
+		formatString: 0.00
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000206
+
+	measure 'Paid Transfer Fee EUR' = ```
+			CALCULATE (
+			    SUM ( fact_transfer[transfer_fee] ),
+			    fact_transfer[is_paid_transfer] = TRUE ()
+			)
+			```
+		formatString: € #,0
+		displayFolder: Transfers
+		lineageTag: d0000000-0000-4000-8000-000000000207
+
+	measure 'Transfer Surplus EUR' = ```
+			SUM ( fact_paid_transfer_eval[transfer_surplus_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Transfers
+		lineageTag: d0000000-0000-4000-8000-000000000208
+
+	measure 'Club Transfer Efficiency %' = ```
+			DIVIDE ( [Transfer Surplus EUR], [Paid Transfer Fee EUR] )
+			```
+		formatString: 0.0%
+		displayFolder: Transfers
+		lineageTag: d0000000-0000-4000-8000-000000000209
+
+	measure 'Model MAE EUR' = ```
+			CALCULATE (
+			    AVERAGE ( fact_model_diagnostics[mae_eur] ),
+			    fact_model_diagnostics[split_name] = "test",
+			    LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree"
+			)
+			```
+		formatString: € #,0
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000210
+
+	measure 'Model R2 Log' = ```
+			CALCULATE (
+			    AVERAGE ( fact_model_diagnostics[r2_log] ),
+			    fact_model_diagnostics[split_name] = "test",
+			    LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree"
+			)
+			```
+		formatString: 0.000
+		displayFolder: Model Quality
+		lineageTag: d0000000-0000-4000-8000-000000000211
+
+	measure 'Observed Market Value (listings) EUR' = ```
+			SUM ( fact_player_valuation[market_value_in_eur] )
+			```
+		formatString: € #,0
+		displayFolder: Valuation
+		lineageTag: d0000000-0000-4000-8000-000000000212
+
+	partition _Measures = calculated
+		mode: import
+		source = ROW ( "Placeholder", 1 )
+

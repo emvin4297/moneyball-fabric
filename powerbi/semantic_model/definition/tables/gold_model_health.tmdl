@@ -1,0 +1,75 @@
+table gold_model_health
+	lineageTag: c7000000-0000-4000-8000-000000000001
+
+	column checked_at
+		dataType: dateTime
+		sourceColumn: checked_at
+		lineageTag: c7000000-0000-4000-8000-000000000101
+
+	column workspace
+		dataType: string
+		sourceColumn: workspace
+		lineageTag: c7000000-0000-4000-8000-000000000102
+
+	column dataset
+		dataType: string
+		sourceColumn: dataset
+		lineageTag: c7000000-0000-4000-8000-000000000103
+
+	column bpa_errors
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: bpa_errors
+		displayFolder: Governance
+		lineageTag: c7000000-0000-4000-8000-000000000104
+
+	column bpa_warnings
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: bpa_warnings
+		displayFolder: Governance
+		lineageTag: c7000000-0000-4000-8000-000000000105
+
+	column bpa_info
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: bpa_info
+		displayFolder: Governance
+		lineageTag: c7000000-0000-4000-8000-000000000106
+
+	column vertipaq_total_size_bytes
+		dataType: int64
+		formatString: #,0
+		summarizeBy: sum
+		sourceColumn: vertipaq_total_size_bytes
+		displayFolder: Governance
+		lineageTag: c7000000-0000-4000-8000-000000000107
+
+	column direct_lake_fallback_tables
+		dataType: int64
+		formatString: 0
+		summarizeBy: sum
+		sourceColumn: direct_lake_fallback_tables
+		displayFolder: Governance
+		lineageTag: c7000000-0000-4000-8000-000000000108
+
+	column status
+		dataType: string
+		sourceColumn: status
+		lineageTag: c7000000-0000-4000-8000-000000000109
+
+	column notes
+		dataType: string
+		sourceColumn: notes
+		lineageTag: c7000000-0000-4000-8000-000000000110
+
+	partition gold_model_health = entity
+		mode: directLake
+		source
+			entityName: gold_model_health
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

@@ -1,0 +1,48 @@
+table dim_season
+	lineageTag: b4000000-0000-4000-8000-000000000001
+
+	column season
+		dataType: int64
+		isKey
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: b4000000-0000-4000-8000-000000000101
+
+	column season_label
+		dataType: string
+		sourceColumn: season_label
+		lineageTag: b4000000-0000-4000-8000-000000000102
+
+	column split_role
+		dataType: string
+		sourceColumn: split_role
+		lineageTag: b4000000-0000-4000-8000-000000000103
+
+	column is_train
+		dataType: boolean
+		sourceColumn: is_train
+		lineageTag: b4000000-0000-4000-8000-000000000104
+
+	column is_validation
+		dataType: boolean
+		sourceColumn: is_validation
+		lineageTag: b4000000-0000-4000-8000-000000000105
+
+	column is_test
+		dataType: boolean
+		sourceColumn: is_test
+		lineageTag: b4000000-0000-4000-8000-000000000106
+
+	column is_incomplete_snapshot
+		dataType: boolean
+		sourceColumn: is_incomplete_snapshot
+		lineageTag: b4000000-0000-4000-8000-000000000107
+
+	partition dim_season = entity
+		mode: directLake
+		source
+			entityName: dim_season
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

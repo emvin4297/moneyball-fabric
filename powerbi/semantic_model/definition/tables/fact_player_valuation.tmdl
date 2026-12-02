@@ -1,0 +1,70 @@
+table fact_player_valuation
+	lineageTag: c1000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: c1000000-0000-4000-8000-000000000101
+
+	column date
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: date
+		lineageTag: c1000000-0000-4000-8000-000000000102
+
+	column date_key
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: date_key
+		lineageTag: c1000000-0000-4000-8000-000000000103
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: c1000000-0000-4000-8000-000000000104
+
+	column club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: club_id
+		lineageTag: c1000000-0000-4000-8000-000000000105
+
+	column competition_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: competition_id
+		lineageTag: c1000000-0000-4000-8000-000000000106
+
+	column market_value_in_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: market_value_in_eur
+		displayFolder: Valuation
+		lineageTag: c1000000-0000-4000-8000-000000000107
+
+	column age_at_valuation
+		dataType: double
+		formatString: 0.0
+		summarizeBy: average
+		sourceColumn: age_at_valuation
+		lineageTag: c1000000-0000-4000-8000-000000000108
+
+	column position
+		dataType: string
+		sourceColumn: position
+		lineageTag: c1000000-0000-4000-8000-000000000109
+
+	partition fact_player_valuation = entity
+		mode: directLake
+		source
+			entityName: fact_player_valuation
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+

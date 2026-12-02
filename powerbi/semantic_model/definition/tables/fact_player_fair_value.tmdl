@@ -1,0 +1,141 @@
+table fact_player_fair_value
+	lineageTag: c4000000-0000-4000-8000-000000000001
+
+	column player_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: player_id
+		lineageTag: c4000000-0000-4000-8000-000000000101
+
+	column date
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		sourceColumn: date
+		lineageTag: c4000000-0000-4000-8000-000000000102
+
+	column season
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: season
+		lineageTag: c4000000-0000-4000-8000-000000000103
+
+	column split_name
+		dataType: string
+		sourceColumn: split_name
+		displayFolder: Model
+		lineageTag: c4000000-0000-4000-8000-000000000104
+
+	column club_id
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: club_id
+		lineageTag: c4000000-0000-4000-8000-000000000105
+
+	column competition_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: competition_id
+		lineageTag: c4000000-0000-4000-8000-000000000106
+
+	column position
+		dataType: string
+		sourceColumn: position
+		lineageTag: c4000000-0000-4000-8000-000000000107
+
+	column age
+		dataType: double
+		formatString: 0.0
+		summarizeBy: average
+		sourceColumn: age
+		lineageTag: c4000000-0000-4000-8000-000000000108
+
+	column market_value_in_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: market_value_in_eur
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000109
+
+	column fair_value_ols_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: fair_value_ols_eur
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000110
+
+	column fair_value_tree_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: fair_value_tree_eur
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000111
+
+	column valuation_gap_tree_eur
+		dataType: double
+		formatString: € #,0
+		summarizeBy: sum
+		sourceColumn: valuation_gap_tree_eur
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000112
+
+	column valuation_gap_tree_pct
+		dataType: double
+		formatString: 0.0%
+		summarizeBy: average
+		sourceColumn: valuation_gap_tree_pct
+		displayFolder: Valuation
+		lineageTag: c4000000-0000-4000-8000-000000000113
+
+	column undervalued_zscore
+		dataType: double
+		formatString: 0.00
+		summarizeBy: average
+		sourceColumn: undervalued_zscore
+		displayFolder: Scouting
+		lineageTag: c4000000-0000-4000-8000-000000000114
+
+	column shap_driver_1
+		dataType: string
+		sourceColumn: shap_driver_1
+		displayFolder: Explainability
+		lineageTag: c4000000-0000-4000-8000-000000000115
+
+	column shap_driver_1_value
+		dataType: double
+		formatString: 0.000
+		summarizeBy: average
+		sourceColumn: shap_driver_1_value
+		displayFolder: Explainability
+		lineageTag: c4000000-0000-4000-8000-000000000116
+
+	column shap_driver_2
+		dataType: string
+		sourceColumn: shap_driver_2
+		displayFolder: Explainability
+		lineageTag: c4000000-0000-4000-8000-000000000117
+
+	column shap_driver_3
+		dataType: string
+		sourceColumn: shap_driver_3
+		displayFolder: Explainability
+		lineageTag: c4000000-0000-4000-8000-000000000118
+
+	column model_version
+		dataType: string
+		sourceColumn: model_version
+		displayFolder: Model
+		lineageTag: c4000000-0000-4000-8000-000000000119
+
+	partition fact_player_fair_value = entity
+		mode: directLake
+		source
+			entityName: fact_player_fair_value
+			schemaName: dbo
+			expressionSource: DatabaseQuery
+
