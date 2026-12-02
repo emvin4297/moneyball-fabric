@@ -43,7 +43,16 @@ def clean_competitions(competitions: pd.DataFrame) -> pd.DataFrame:
 def clean_clubs(clubs: pd.DataFrame, top5_only: bool = False) -> pd.DataFrame:
     out = _numeric_cols(
         clubs,
-        ("club_id", "squad_size", "stadium_seats", "last_season", "national_team_players"),
+        (
+            "club_id",
+            "squad_size",
+            "stadium_seats",
+            "last_season",
+            "national_team_players",
+            "total_market_value",
+            "average_age",
+            "foreigners_percentage",
+        ),
     )
     out["is_top5_club"] = out["domestic_competition_id"].isin(TOP5_COMPETITION_IDS)
     if top5_only:

@@ -55,7 +55,26 @@ def test_bronze_notebook_uses_relative_onelake_spark_path():
 def test_bronze_notebook_bootstraps_repo_into_lakehouse_files():
     code = _notebook_code("01_bronze_ingest.ipynb")
     assert 'Path("/lakehouse/default/Files")' in code
-    assert '_files / "moneyball-fabric" / "src" / "moneyball_fabric"' in code
+    assert '_dest / "src" / "moneyball_fabric"' in code
     assert "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip" in code
     assert "extractall" in code
-    assert "if _files.exists() and not _pkg.exists():" in code
+    assert "read_spark_table_as_pandas" in code
+    assert "((not _pkg.exists()) or _stale)" in code
+
+
+def test_bronze_notebook_casts_void_columns_before_delta_write():
+    code = _notebook_code("01_bronze_ingest.ipynb")
+    assert "cast_spark_nulltypes_to_string" in code
+
+
+def test_spark_notebooks_use_nulltype_safe_pandas_reader():
+    for name in (
+        "02_silver_transform.ipynb",
+        "03_gold_star_schema.ipynb",
+        "04_ml_fair_value_models.ipynb",
+    ):
+        code = _notebook_code(name)
+        assert "read_spark_table_as_pandas" in code, name
+        assert ".toPandas()" not in code, name
+        assert "spark.table(" not in code, name
+        assert "((not _pkg.exists()) or _stale)" in code, name

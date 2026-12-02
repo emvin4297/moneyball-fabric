@@ -58,6 +58,35 @@ def write(name: str, cells: list[dict]) -> None:
     print(f"wrote {path}")
 
 
+BOOTSTRAP_CODE = """from pathlib import Path
+import io
+import shutil
+import zipfile
+import urllib.request
+
+_files = Path("/lakehouse/default/Files")
+_dest = _files / "moneyball-fabric"
+_pkg = _dest / "src" / "moneyball_fabric"
+_lakehouse_py = _pkg / "lakehouse.py"
+_marker = "read_spark_table_as_pandas"
+_stale = _lakehouse_py.exists() and _marker not in _lakehouse_py.read_text(encoding="utf-8", errors="ignore")
+if _files.exists() and ((not _pkg.exists()) or _stale):
+    url = "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip"
+    print(f"Bootstrapping {_dest} from {url} (stale={_stale})")
+    extracted = _files / "moneyball-fabric-main"
+    if extracted.exists():
+        shutil.rmtree(extracted)
+    with urllib.request.urlopen(url) as response:
+        archive = zipfile.ZipFile(io.BytesIO(response.read()))
+    archive.extractall(_files)
+    if extracted.exists():
+        if _dest.exists():
+            shutil.rmtree(_dest)
+        extracted.rename(_dest)
+    print(f"bootstrap complete: {_pkg.exists()}")
+"""
+
+
 NB01 = [
     md(
         """# 01 — Bronze ingest
@@ -69,26 +98,7 @@ Bronze keeps the **full** extract. Top-5 league filters are applied in Silver/Go
 **Snapshot cut-off (upstream freeze):** `games.date` ≤ 2026-07-06, `player_valuations.date` ≤ 2026-06-12, `players.last_season` max 2025. The 2026 summer transfer window is incomplete."""
     ),
     md("## Runtime setup"),
-    code(
-        """from pathlib import Path
-import io
-import zipfile
-import urllib.request
-
-_files = Path("/lakehouse/default/Files")
-_pkg = _files / "moneyball-fabric" / "src" / "moneyball_fabric"
-if _files.exists() and not _pkg.exists():
-    url = "https://github.com/emvin4297/moneyball-fabric/archive/refs/heads/main.zip"
-    print(f"Bootstrapping {_files / 'moneyball-fabric'} from {url}")
-    with urllib.request.urlopen(url) as response:
-        archive = zipfile.ZipFile(io.BytesIO(response.read()))
-    archive.extractall(_files)
-    extracted = _files / "moneyball-fabric-main"
-    dest = _files / "moneyball-fabric"
-    if extracted.exists() and not dest.exists():
-        extracted.rename(dest)
-    print(f"bootstrap complete: {_pkg.exists()}")"""
-    ),
+    code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
 import sys
@@ -108,7 +118,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from moneyball_fabric.config import BRONZE_TABLES, R2_BASE_URL, SNAPSHOT_CUTOFF
 from moneyball_fabric.ingest import stage_table, table_url
-from moneyball_fabric.lakehouse import write_delta_table
+from moneyball_fabric.lakehouse import cast_spark_nulltypes_to_string, write_delta_table
 from moneyball_fabric.runtime import get_spark, is_fabric, landing_dir
 
 spark = get_spark()
@@ -147,6 +157,7 @@ for table_name in BRONZE_TABLES:
             .option("multiLine", False)
             .load(spark_path)
         )
+        sdf = cast_spark_nulltypes_to_string(sdf)
         row_count = sdf.count()
         (
             sdf.write.format("delta")
@@ -183,7 +194,7 @@ display(bronze_ingest_meta) if "display" in dir() else print(bronze_ingest_meta)
 
 if spark is not None:
     (
-        spark.createDataFrame(bronze_ingest_meta)
+        cast_spark_nulltypes_to_string(spark.createDataFrame(bronze_ingest_meta))
         .write.format("delta")
         .mode("overwrite")
         .option("overwriteSchema", "true")
@@ -205,6 +216,7 @@ Clean types, compute age at valuation/transfer, distinguish `transfer_fee` **nul
 
 Bronze remains the full snapshot. Analytical `silver_*` tables are Top-5 filtered."""
     ),
+    code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
 import sys
@@ -225,7 +237,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 import pandas as pd
 
 from moneyball_fabric.config import TOP5_COMPETITION_IDS, TOP5_LEAGUES
-from moneyball_fabric.lakehouse import write_delta_table
+from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
 from moneyball_fabric.quality import assert_fee_coding, assert_top5_scope
 from moneyball_fabric.runtime import get_spark
 from moneyball_fabric.silver import build_silver_tables
@@ -239,7 +251,7 @@ print("competition_id filter:", TOP5_COMPETITION_IDS)"""
         """def load_bronze(name: str) -> pd.DataFrame:
     table = f"bronze_{name}"
     if spark is not None:
-        return spark.table(table).toPandas()
+        return read_spark_table_as_pandas(spark, table)
     path = REPO_ROOT / "data" / "bronze" / f"{table}.parquet"
     return pd.read_parquet(path)
 
@@ -307,6 +319,7 @@ Build the Gold star schema consumed by the Direct Lake semantic model:
 
 Writes use Fabric **V-Order** + `OPTIMIZE … ZORDER` when Spark is available."""
     ),
+    code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
 import sys
@@ -327,7 +340,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 import pandas as pd
 
 from moneyball_fabric.gold import GOLD_ZORDER, build_gold_star_schema
-from moneyball_fabric.lakehouse import enable_vorder, write_delta_table
+from moneyball_fabric.lakehouse import enable_vorder, read_spark_table_as_pandas, write_delta_table
 from moneyball_fabric.runtime import get_spark
 
 spark = get_spark()
@@ -337,7 +350,7 @@ if spark is not None:
     code(
         """def load_silver(name: str) -> pd.DataFrame:
     if spark is not None:
-        return spark.table(name).toPandas()
+        return read_spark_table_as_pandas(spark, name)
     return pd.read_parquet(REPO_ROOT / "data" / "silver" / f"{name}.parquet")
 
 silver = {
@@ -384,6 +397,7 @@ Writes `fact_player_fair_value` and `fact_model_diagnostics`. Metrics are **comp
 
 Lagged performance is always the **previous** season relative to the valuation season. `international_caps` / `international_goals` are current-profile attributes on the players snapshot (not historically versioned)."""
     ),
+    code(BOOTSTRAP_CODE),
     code(
         """from pathlib import Path
 import sys
@@ -406,7 +420,7 @@ import pandas as pd
 
 from moneyball_fabric.features import add_lagged_season_features, model_ready_frame
 from moneyball_fabric.gold import GOLD_ZORDER
-from moneyball_fabric.lakehouse import write_delta_table
+from moneyball_fabric.lakehouse import read_spark_table_as_pandas, write_delta_table
 from moneyball_fabric.ols import ols_mlflow_payload, train_ols
 from moneyball_fabric.runtime import get_spark
 from moneyball_fabric.splits import (
@@ -431,7 +445,7 @@ print("model_version", MODEL_VERSION)"""
     code(
         """def load_table(name: str, folder: str) -> pd.DataFrame:
     if spark is not None:
-        return spark.table(name).toPandas()
+        return read_spark_table_as_pandas(spark, name)
     return pd.read_parquet(REPO_ROOT / "data" / folder / f"{name}.parquet")
 
 valuations = load_table("silver_player_valuations", "silver")
