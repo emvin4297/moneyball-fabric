@@ -24,6 +24,9 @@ def test_report_json_has_eight_named_pages_and_valid_visuals():
             types.add(cfg["singleVisual"]["visualType"])
     assert types <= allowed
     assert "card" in types and "tableEx" in types and "slicer" in types
+    blob = json.dumps(report)
+    assert "fact_player_fair_value.Market Value EUR" in blob
+    assert "_Measures.Market Value EUR" not in blob
 
 
 def test_theme_json_contains_required_colors():
@@ -53,3 +56,6 @@ def test_dax_measure_contract():
     text = (REPO / "powerbi" / "semantic_model" / "definition" / "tables" / "_Measures.tmdl").read_text()
     for name in names:
         assert f"measure '{name}'" in text
+    assert '"lightgbm"' in text
+    assert '"xgboost"' in text
+    assert '"catboost"' in text

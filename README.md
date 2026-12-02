@@ -6,9 +6,10 @@ The repository implements a Medallion Lakehouse, a leakage-safe temporal train/v
 
 Notebooks still compute scores at runtime and write them to Gold (`gold_sprint_metrics`). Numbers in this README are labelled by origin:
 
-- **Frozen Top-5 benchmark** — `scripts/r2_validation.py` + live Fabric run on 2026-12-02 (unchanged).
-- **Local analytical-scope sprint** — `scripts/local_sprint_metrics.py` on the same CC0 R2 extract (`docs/local_sprint_metrics.json`, finished `2026-12-02T21:12:04+00:00`). These are **not** comparable to the Top-5 LightGBM test R² 0.542 (different population, 21 leagues).
-- **Live Fabric after this sprint** — filled when notebooks 01–09 are imported and run in the UI. Placeholders: `<!-- LIVE_FABRIC:… -->`.
+- **Frozen Top-5 benchmark** — `scripts/r2_validation.py` + live Fabric notebooks 01–05 on 2026-12-02 (unchanged).
+- **Local analytical-scope sprint** — `scripts/local_sprint_metrics.py` on the same CC0 R2 extract (`docs/local_sprint_metrics.json`, finished `2026-12-02T21:12:04+00:00`). 21-league population; **not** the Fabric 07 result.
+- **Live Fabric notebooks 06–08** (workspace `Moneyball-Fabric-Showcase`, main `2eb4123`) — numbers below. Notebook 07 used **Top-5 Silver from notebook 02** (train 56,089 / valid 4,889 / test 5,134), same split as notebook 04, not the local 21-league frame.
+- **Live Fabric notebook 09 BPA/VertiPaq after the model bind** — `<!-- LIVE_FABRIC:bpa_warnings_after -->` until the fixed 09 is re-run.
 
 ## Showcase Preview
 
@@ -172,7 +173,7 @@ Second-tier competition IDs present: **none**.
 | player_season_stats | 38,555 | 83,347 |
 | club_games | 50,482 | 107,830 |
 
-### Gold extended (notebook 06, local)
+### Gold extended (notebook 06 — local CC0 run **and** live Fabric, identical)
 
 | Table | Rows |
 | --- | ---: |
@@ -224,9 +225,9 @@ Second-tier competition IDs present: **none**.
 
 ![League strength](docs/assets/league-arbitrage.png)
 
-### Model comparison (notebook 07, local, n_estimators=200)
+### Model comparison (notebook 07, **local 21-league only**, n_estimators=200)
 
-Model-ready rows after lag-season dropna on the **analytical** scope: train **125,331** · validation **10,529** · test **10,861**. Best test model: **lightgbm**.
+These rows are **not** the Fabric-verified 07 result. Local analytical-scope model-ready rows: train **125,331** · validation **10,529** · test **10,861**. Best local test model: **lightgbm**.
 
 | Model | Split | n | Log R² | Log RMSE | EUR MAE | EUR MedAE |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -249,7 +250,31 @@ Data quality (local Great-Expectations-style suite on Top-5 Gold): **22** checks
 
 ![SHAP beeswarm](docs/assets/shap-beeswarm.png)
 
-Live Fabric notebook 07 MLflow run id: `<!-- LIVE_FABRIC:mlflow_run_07 -->`. Live `SPRINT_METRICS_01`…`09`: `<!-- LIVE_FABRIC:sprint_metrics_01_09 -->`.
+### Verified Live Fabric — notebooks 06–08 (main `2eb4123`)
+
+Workspace `Moneyball-Fabric-Showcase`. **Not invented.** Notebook 06 Gold counts and ROI medians matched the local CC0 run exactly.
+
+**Notebook 07** read Top-5 `silver_player_valuations` from notebook 02, so the split is the same 40-column model-ready frame as notebook 04:
+
+| Split | Rows × cols |
+| --- | ---: |
+| Train | 56,089 × 40 |
+| Validation | 4,889 × 40 |
+| Test | 5,134 × 40 |
+
+Test-split tree comparison (`fact_model_diagnostics`; best = **xgboost**):
+
+| Model | Test log R² | Test MedAE EUR |
+| --- | ---: | ---: |
+| LightGBM | 0.53874 | 3,623,800 |
+| XGBoost | **0.54319** | **3,592,033** |
+| CatBoost | 0.53731 | 3,632,309 |
+
+Breakout classifier (LightGBM): ROC AUC **0.5848**, Brier **0.2107**, accuracy **0.6988**, n_test **860**. Replacement Finder: **6,647** similarity rows. Residual/calibration `gold_model_diagnostics`: **23** rows. Split-level comparison is stored as `fact_model_diagnostics` (same table name as notebook 04).
+
+**Notebook 08:** **23** checks, **22** passed, **1** failed (`fact_player_valuation.age_at_valuation`, 1 row outside `[14, 50]`).
+
+**Notebook 09 (first live attempt):** 8-page report updated and Dark-First theme applied; calculation group **Metric Switcher** created. BPA/VertiPaq from that run were empty (not real) and existing measures live on `fact_player_fair_value`, not `_Measures`. Re-run the fixed 09 for BPA / VertiPaq / fallback and table bind counts: `<!-- LIVE_FABRIC:bpa_warnings_after -->`.
 
 ## Verified Benchmark Results (R2 Snapshot, Cut-off Summer 2026)
 
@@ -397,7 +422,7 @@ Frozen from the live Microsoft Fabric workspace. **Not invented.**
 
 ![BPA / VertiPaq before vs after](docs/assets/governance-bpa-vertipaq.png)
 
-**After notebooks 06–09 (live Fabric):** BPA errors `<!-- LIVE_FABRIC:bpa_errors_after -->` · BPA warnings `<!-- LIVE_FABRIC:bpa_warnings_after -->` · VertiPaq MB `<!-- LIVE_FABRIC:vertipaq_mb_after -->` · Direct Lake fallbacks `<!-- LIVE_FABRIC:direct_lake_fallbacks_after -->` · DAX measure count `<!-- LIVE_FABRIC:dax_measure_count_after -->` · calculation group Metric Switcher `<!-- LIVE_FABRIC:calculation_group_metric_switcher -->` · report pages `<!-- LIVE_FABRIC:report_page_count -->`.
+**After the fixed notebook 09 bind (live Fabric):** BPA errors `<!-- LIVE_FABRIC:bpa_errors_after -->` · BPA warnings `<!-- LIVE_FABRIC:bpa_warnings_after -->` · VertiPaq MB `<!-- LIVE_FABRIC:vertipaq_mb_after -->` · Direct Lake fallbacks `<!-- LIVE_FABRIC:direct_lake_fallbacks_after -->`. Calculation group Metric Switcher is already present from the first 09 run. Report page count after the first 09 run: **8**.
 
 Regenerate the governance chart after the live run:
 

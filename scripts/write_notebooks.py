@@ -1222,7 +1222,9 @@ NB07 = [
     md(
         """# 07 — Advanced ML
 
-Age-curve normalisation, league-strength adjustment, LightGBM vs XGBoost vs CatBoost (time-based holdouts, MLflow `moneyball-fair-value`), residual/calibration table `gold_model_diagnostics`, breakout-probability classifier, and the Moneyball Replacement Finder (`fact_player_similarity`)."""
+Age-curve normalisation, league-strength adjustment, LightGBM vs XGBoost vs CatBoost (time-based holdouts, MLflow `moneyball-fair-value`), residual/calibration table `gold_model_diagnostics`, split-level comparison `fact_model_diagnostics` (same name as notebook 04; live Fabric overwrites it), breakout-probability classifier, and the Moneyball Replacement Finder (`fact_player_similarity`).
+
+In Fabric this notebook reads **Top-5 Silver** written by notebook 02 (`silver_player_valuations`), so the live split matches notebook 04 (train 56,089 / valid 4,889 / test 5,134). The 21-league analytical comparison in `docs/local_sprint_metrics.json` is local-only and is **not** the Fabric-verified result."""
     ),
     code("%pip install -q xgboost catboost shap"),
     code(BOOTSTRAP_CODE),
@@ -1499,17 +1501,35 @@ from moneyball_fabric.lakehouse import write_delta_table
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
 from moneyball_fabric.report import build_showcase_report, dark_first_theme
 from moneyball_fabric.runtime import get_spark, is_fabric
+from moneyball_fabric.semantic import (
+    REQUIRED_DIRECT_LAKE_TABLES,
+    add_entity_table,
+    add_tables_via_labs,
+    apply_relationships,
+    catalog_from_tom,
+    count_bpa_by_severity,
+    fallback_table_count,
+    logical_table_name,
+    model_inventory,
+    required_tables_present,
+    upsert_measures,
+    validate_report_refs,
+    vertipaq_total_bytes,
+)
 
 spark = get_spark()
 WORKSPACE = "Moneyball-Fabric-Showcase"
 LAKEHOUSE = "lh_moneyball"
 DATASET = "Moneyball Fair Value"
 SHOWCASE_REPORT = "Moneyball Fair Value Showcase"
-print("tables", len(ALL_GOLD_TABLES), "measures", len(ALL_MEASURES), "relationships", len(STAR_RELATIONSHIPS))
+print("contract tables", len(ALL_GOLD_TABLES), "measures", len(ALL_MEASURES), "relationships", len(STAR_RELATIONSHIPS))
+print("required Direct Lake tables", REQUIRED_DIRECT_LAKE_TABLES)
 print("calculation group", CALCULATION_GROUP["name"])  # Metric Switcher"""
     ),
     code(
-        """tom_summary = {"status": "skipped_not_fabric"}
+        """import inspect
+
+tom_summary = {"status": "skipped_not_fabric"}
 health = {
     "checked_at": utc_now(),
     "workspace": WORKSPACE,
@@ -1518,13 +1538,16 @@ health = {
     "bpa_errors": None,
     "bpa_warnings": None,
     "bpa_info": None,
+    "bpa_rule_rows": None,
     "vertipaq_total_size_bytes": None,
     "direct_lake_fallback_tables": None,
     "status": "skipped_not_fabric",
     "notes": "sempy_labs is not available outside Microsoft Fabric; no health metrics were invented.",
 }
+inventory = {}
 report_pages = 8
 theme_applied = False
+measure_table = "fact_player_fair_value"
 
 if is_fabric() or spark is not None:
     try:
@@ -1544,114 +1567,101 @@ if is_fabric() or spark is not None:
                 workspace=WORKSPACE,
                 use_sql_endpoint=False,
                 overwrite=False,
-                refresh=True,
+                refresh=False,
             )
             tom_summary["generate"] = "created_or_present"
         except Exception as exc:
-            tom_summary["generate"] = f"exists_or_skipped: {exc}"
+            tom_summary["generate"] = f"exists_or_skipped: {type(exc).__name__}: {exc}"
 
-        created_rels = created_measures = updated_measures = 0
-        calc_ok = False
+        with connect_semantic_model(dataset=DATASET, readonly=True, workspace=WORKSPACE) as tom:
+            have = {logical_table_name(t.Name) for t in tom.model.Tables}
+        missing = [name for name in REQUIRED_DIRECT_LAKE_TABLES if name not in have]
+        tom_summary["tables_missing_before"] = missing
+        labs_add = add_tables_via_labs(
+            labs, dataset=DATASET, workspace=WORKSPACE, lakehouse=LAKEHOUSE, missing=missing
+        )
+        tom_summary["labs_table_add"] = labs_add
+
+        tom_add = {}
         with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
-            names = [t.Name for t in tom.model.Tables]
-            if "_Measures" not in names:
-                tom.add_calculated_table(name="_Measures", expression='ROW ( "Placeholder", 1 )')
-            existing = {
-                (str(rel.FromColumn.Table.Name), str(rel.FromColumn.Name), str(rel.ToColumn.Table.Name), str(rel.ToColumn.Name))
-                for rel in tom.model.Relationships
-            }
-            table_names = [t.Name for t in tom.model.Tables]
-            def _tn(logical):
-                return logical if logical in table_names else (f"dbo.{logical}" if f"dbo.{logical}" in table_names else logical)
-            for ft, fc, tt, tc, active in STAR_RELATIONSHIPS:
-                left, right = _tn(ft), _tn(tt)
-                if left not in table_names or right not in table_names:
-                    continue
-                key = (left, fc, right, tc)
-                if key in existing:
-                    continue
-                try:
-                    tom.add_relationship(from_table=left, from_column=fc, to_table=right, to_column=tc, from_cardinality="Many", to_cardinality="One", is_active=active)
-                    created_rels += 1
-                except Exception as exc:
-                    print("rel skip", key, exc)
-            existing_measures = {m.Name for t in tom.model.Tables for m in t.Measures}
-            for name, expression, fmt, folder in ALL_MEASURES:
-                try:
-                    if name in existing_measures:
-                        measure = tom.model.Tables["_Measures"].Measures[name]
-                        measure.Expression = expression
-                        measure.FormatString = fmt
-                        measure.DisplayFolder = folder
-                        updated_measures += 1
-                    else:
-                        tom.add_measure(table_name="_Measures", measure_name=name, expression=expression, format_string=fmt, display_folder=folder)
-                        created_measures += 1
-                except Exception as exc:
-                    print("measure skip", name, exc)
+            for name in REQUIRED_DIRECT_LAKE_TABLES:
+                tom_add[name] = add_entity_table(tom, name)
+            tom_summary["tom_table_add"] = tom_add
+            tom_summary.update(upsert_measures(tom, ALL_MEASURES))
+            tom_summary.update(apply_relationships(tom, STAR_RELATIONSHIPS))
+            calc_ok = False
             try:
                 if not any(getattr(t, "Name", "") == CALCULATION_GROUP["name"] for t in tom.model.Tables):
-                    tom.add_calculation_group(name=CALCULATION_GROUP["name"], description="Primary KPI switcher", precedence=CALCULATION_GROUP["precedence"])
+                    tom.add_calculation_group(
+                        name=CALCULATION_GROUP["name"],
+                        description="Primary KPI switcher",
+                        precedence=CALCULATION_GROUP["precedence"],
+                    )
                 for item_name, expr in CALCULATION_GROUP["items"]:
                     try:
-                        tom.add_calculation_item(table_name=CALCULATION_GROUP["name"], calculation_item_name=item_name, expression=expr)
+                        tom.add_calculation_item(
+                            table_name=CALCULATION_GROUP["name"],
+                            calculation_item_name=item_name,
+                            expression=expr,
+                        )
                     except TypeError:
                         tom.add_calculation_item(CALCULATION_GROUP["name"], item_name, expr)
                 calc_ok = True
             except Exception as exc:
                 tom_summary["calculation_group_error"] = str(exc)
-        tom_summary.update({"status": "completed", "relationships_added": created_rels, "measures_added": created_measures, "measures_updated": updated_measures, "calculation_group": calc_ok})
+            tom_summary["calculation_group"] = calc_ok
+            inventory = model_inventory(tom)
+            measure_table = tom_summary.get("home_table") or measure_table
 
         try:
-            bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE, return_results=True)
-        except TypeError:
-            bpa = labs.run_model_bpa(dataset=DATASET, workspace=WORKSPACE)
+            labs.refresh_semantic_model(dataset=DATASET, workspace=WORKSPACE)
+            tom_summary["refresh"] = "ok"
+        except Exception as exc:
+            tom_summary["refresh"] = f"error: {exc}"
+
+        with connect_semantic_model(dataset=DATASET, readonly=True, workspace=WORKSPACE) as tom:
+            inventory = model_inventory(tom)
+            still_missing = required_tables_present(inventory["tables"])
+            tom_summary["tables_missing_after"] = still_missing
+            tom_summary["live_table_count"] = inventory["table_count"]
+            tom_summary["live_measure_count"] = inventory["measure_count"]
+            tom_summary["live_relationship_count"] = inventory["relationship_count"]
+            print("LIVE MODEL TABLES", inventory["tables"])
+            print("LIVE MODEL MEASURES", inventory["measures"])
+            print("LIVE MODEL RELATIONSHIPS", inventory["relationship_count"])
+            if still_missing:
+                raise RuntimeError(f"Direct Lake still missing tables after bind: {still_missing}")
+
+        bpa_sig = inspect.signature(labs.run_model_bpa).parameters
+        bpa_kwargs = {"dataset": DATASET, "workspace": WORKSPACE}
+        if "return_dataframe" in bpa_sig:
+            bpa_kwargs["return_dataframe"] = True
+        elif "return_results" in bpa_sig:
+            bpa_kwargs["return_results"] = True
+        bpa = labs.run_model_bpa(**bpa_kwargs)
         if isinstance(bpa, tuple):
-            bpa = next((p for p in bpa if hasattr(p, "columns")), bpa[0] if bpa else None)
-        errors = warnings = info = 0
-        if hasattr(bpa, "iterrows"):
-            for _, row in bpa.iterrows():
-                text = " ".join(str(v) for v in row.tolist())
-                lower = text.lower()
-                if "❌" in text or "🔴" in text or "error" in lower:
-                    errors += 1
-                elif "⚠" in text or "🟡" in text or "warning" in lower:
-                    warnings += 1
-                elif "ℹ" in text or "🔵" in text or "info" in lower:
-                    info += 1
-        health["bpa_errors"] = int(errors)
-        health["bpa_warnings"] = int(warnings)
-        health["bpa_info"] = int(info)
-        try:
-            vp = labs.vertipaq_analyzer(dataset=DATASET, workspace=WORKSPACE)
-            frames = []
-            if isinstance(vp, dict):
-                frames.extend([v for v in vp.values() if hasattr(v, "columns")])
-            elif hasattr(vp, "columns"):
-                frames.append(vp)
-            total = 0
-            for frame in frames:
-                size_col = next((c for c in frame.columns if "byte" in str(c).lower() or str(c).lower() == "size"), None)
-                if size_col is not None:
-                    total += int(pd.to_numeric(frame[size_col], errors="coerce").fillna(0).sum())
-            health["vertipaq_total_size_bytes"] = int(total)
-        except Exception as exc:
-            health["notes"] = f"VertiPaq: {exc}"
-        try:
-            fallback = check_fallback_reason(dataset=DATASET, workspace=WORKSPACE)
-            id_col = next((c for c in fallback.columns if "fallback" in str(c).lower() and "id" in str(c).lower()), None)
-            if id_col is not None:
-                ids = pd.to_numeric(fallback[id_col], errors="coerce").fillna(0)
-                health["direct_lake_fallback_tables"] = int((ids != 0).sum())
-            else:
-                health["direct_lake_fallback_tables"] = 0
-        except Exception as exc:
-            extra = f"fallback: {exc}"
-            health["notes"] = extra if health.get("notes") is None else f"{health['notes']}; {extra}"
+            bpa = next((part for part in bpa if hasattr(part, "columns") and len(part) > 0), bpa[0] if bpa else None)
+        health.update(count_bpa_by_severity(bpa))
+        print("BPA", {k: health[k] for k in ("bpa_errors", "bpa_warnings", "bpa_info", "bpa_rule_rows")})
+
+        vp = labs.vertipaq_analyzer(dataset=DATASET, workspace=WORKSPACE)
+        health["vertipaq_total_size_bytes"] = vertipaq_total_bytes(vp)
+        print("VertiPaq bytes", health["vertipaq_total_size_bytes"])
+
+        fallback = check_fallback_reason(dataset=DATASET, workspace=WORKSPACE)
+        health["direct_lake_fallback_tables"] = fallback_table_count(fallback)
+        print("Direct Lake fallback tables", health["direct_lake_fallback_tables"])
+
         health["status"] = "completed"
         health["notes"] = "BPA / VertiPaq / Direct Lake checks executed in Fabric; values are from this run."
 
-        report_json = build_showcase_report()
+        with connect_semantic_model(dataset=DATASET, readonly=True, workspace=WORKSPACE) as tom:
+            cols, meas = catalog_from_tom(tom)
+        report_json = build_showcase_report(measure_table=measure_table)
+        missing_refs = validate_report_refs(report_json, table_columns=cols, table_measures=meas)
+        tom_summary["report_missing_refs"] = missing_refs
+        if missing_refs:
+            raise RuntimeError(f"Report JSON references missing model fields: {missing_refs[:20]}")
         report_pages = len(report_json["sections"])
         theme_json = dark_first_theme()
         existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
@@ -1665,13 +1675,15 @@ if is_fabric() or spark is not None:
                 sl_report.apply_report_theme(report=SHOWCASE_REPORT, theme_json=theme_json, workspace=WORKSPACE)
         except Exception as exc:
             print("theme re-apply", exc)
+        tom_summary["status"] = "completed"
     except Exception as exc:
         tom_summary["status"] = "error"
         tom_summary["error"] = str(exc)
         health["status"] = "error"
         health["notes"] = str(exc)
+        raise
 else:
-    report_json = build_showcase_report()
+    report_json = build_showcase_report(measure_table=measure_table)
     report_pages = len(report_json["sections"])
 
 gold_model_health = pd.DataFrame([health])
@@ -1686,15 +1698,19 @@ print(health)"""
     "run_ts": utc_now(),
     "report_pages": report_pages,
     "theme_applied": theme_applied,
+    "measure_table": measure_table,
     "tom": tom_summary,
+    "live_tables": inventory.get("tables"),
+    "live_table_count": inventory.get("table_count"),
+    "live_measure_count": inventory.get("measure_count"),
+    "live_relationship_count": inventory.get("relationship_count"),
     "bpa_errors": health.get("bpa_errors"),
     "bpa_warnings": health.get("bpa_warnings"),
+    "bpa_info": health.get("bpa_info"),
+    "bpa_rule_rows": health.get("bpa_rule_rows"),
     "direct_lake_fallback_tables": health.get("direct_lake_fallback_tables"),
     "vertipaq_total_size_bytes": health.get("vertipaq_total_size_bytes"),
     "status": health.get("status"),
-    "LIVE_FABRIC_bpa_warnings_after": "<!-- LIVE_FABRIC:bpa_warnings_after -->",
-    "LIVE_FABRIC_vertipaq_mb_after": "<!-- LIVE_FABRIC:vertipaq_mb_after -->",
-    "LIVE_FABRIC_fallbacks_after": "<!-- LIVE_FABRIC:fallbacks_after -->",
 })
 print("SPRINT_METRICS_09")
 print(json.dumps(SPRINT_METRICS_09, indent=2))

@@ -408,8 +408,16 @@ def dark_first_theme() -> dict[str, Any]:
     }
 
 
-def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dict[str, Any]:
-    """Eight-page report.json using only card / table / clustered bar / line / scatter / slicer."""
+def build_showcase_report(
+    *,
+    include_latest_snapshot_filter: bool = True,
+    measure_table: str = "fact_player_fair_value",
+) -> dict[str, Any]:
+    """Eight-page report.json using only card / table / clustered bar / line / scatter / slicer.
+
+    Live Fabric stores DAX on ``fact_player_fair_value`` (notebook 05), not ``_Measures``.
+    """
+    M = measure_table
     latest = (
         [make_bool_filter("fact_player_fair_value", "is_latest_snapshot", True, seed="latest")]
         if include_latest_snapshot_filter
@@ -418,11 +426,11 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     test_filter = [make_filter("fact_player_fair_value", "split_name", "'test'", seed="test")]
 
     p1 = [
-        _card(24, 16, 240, 108, "_Measures", "Market Value EUR", seed="p1-mv"),
-        _card(276, 16, 240, 108, "_Measures", "Fair Value EUR", seed="p1-fv"),
-        _card(528, 16, 240, 108, "_Measures", "Valuation Gap EUR", seed="p1-gap"),
-        _card(780, 16, 230, 108, "_Measures", "YoY Valuation Growth", seed="p1-yoy"),
-        _card(1022, 16, 234, 108, "_Measures", "Undervaluation Index", seed="p1-idx"),
+        _card(24, 16, 240, 108, M, "Market Value EUR", seed="p1-mv"),
+        _card(276, 16, 240, 108, M, "Fair Value EUR", seed="p1-fv"),
+        _card(528, 16, 240, 108, M, "Valuation Gap EUR", seed="p1-gap"),
+        _card(780, 16, 230, 108, M, "YoY Valuation Growth", seed="p1-yoy"),
+        _card(1022, 16, 234, 108, M, "Undervaluation Index", seed="p1-idx"),
         _slicer(24, 132, 200, 88, "dim_season", "season_label", "Season", seed="p1-season"),
         _slicer(236, 132, 200, 88, "dim_competition", "league_name", "League", seed="p1-league"),
         _slicer(448, 132, 200, 88, "dim_player", "position", "Position", seed="p1-pos"),
@@ -433,7 +441,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             468,
             "dim_competition",
             "league_name",
-            [("_Measures", "Market Value EUR"), ("_Measures", "Fair Value EUR")],
+            [(M, "Market Value EUR"), (M, "Fair Value EUR")],
             "Market vs Fair Value by League",
             seed="p1-bar",
         ),
@@ -446,11 +454,11 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
                 ("col", "dim_player", "name", "Player"),
                 ("col", "dim_player", "position", "Position"),
                 ("col", "dim_competition", "league_name", "League"),
-                ("meas", "_Measures", "Market Value EUR", "Market Value"),
-                ("meas", "_Measures", "Fair Value EUR", "Fair Value"),
-                ("meas", "_Measures", "Valuation Gap EUR", "Valuation Gap"),
-                ("meas", "_Measures", "Undervalued Score", "Z-Score"),
-                ("meas", "_Measures", "Dynamic Top-N Rank", "Rank"),
+                ("meas", M, "Market Value EUR", "Market Value"),
+                ("meas", M, "Fair Value EUR", "Fair Value"),
+                ("meas", M, "Valuation Gap EUR", "Valuation Gap"),
+                ("meas", M, "Undervalued Score", "Z-Score"),
+                ("meas", M, "Dynamic Top-N Rank", "Rank"),
             ],
             "Top undervalued (latest snapshot)",
             seed="p1-table",
@@ -463,8 +471,8 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
         _slicer(24, 16, 220, 88, "dim_competition", "league_name", "League", seed="p2-league"),
         _slicer(256, 16, 220, 88, "dim_player", "position", "Position", seed="p2-pos"),
         _slicer(488, 16, 220, 88, "dim_player", "sub_position", "Sub-position", seed="p2-sub"),
-        _card(720, 16, 260, 88, "_Measures", "Players Evaluated", seed="p2-n"),
-        _card(996, 16, 260, 88, "_Measures", "Undervalued Score", seed="p2-z"),
+        _card(720, 16, 260, 88, M, "Players Evaluated", seed="p2-n"),
+        _card(996, 16, 260, 88, M, "Undervalued Score", seed="p2-z"),
         _table(
             24,
             120,
@@ -474,11 +482,11 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
                 ("col", "dim_player", "name", "Player"),
                 ("col", "dim_player", "position", "Position"),
                 ("col", "dim_club", "name", "Club"),
-                ("meas", "_Measures", "Market Value EUR", "Market Value"),
-                ("meas", "_Measures", "Fair Value EUR", "Fair Value"),
-                ("meas", "_Measures", "Age-Adjusted Fair Value", "Age-Adj Fair"),
-                ("meas", "_Measures", "Valuation Gap EUR", "Gap"),
-                ("meas", "_Measures", "Undervalued Score", "Score"),
+                ("meas", M, "Market Value EUR", "Market Value"),
+                ("meas", M, "Fair Value EUR", "Fair Value"),
+                ("meas", M, "Age-Adjusted Fair Value", "Age-Adj Fair"),
+                ("meas", M, "Valuation Gap EUR", "Gap"),
+                ("meas", M, "Undervalued Score", "Score"),
                 ("col", "fact_player_fair_value", "shap_driver_1", "Primary Driver"),
             ],
             "Scouting shortlist",
@@ -493,7 +501,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             580,
             "fact_player_fair_value",
             "shap_driver_1",
-            [("_Measures", "Players Evaluated")],
+            [(M, "Players Evaluated")],
             "Primary SHAP drivers",
             seed="p2-bar",
             cat_label="Primary Driver",
@@ -502,10 +510,10 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p3 = [
-        _card(24, 16, 300, 108, "_Measures", "Model R2 Log", seed="p3-r2"),
-        _card(340, 16, 300, 108, "_Measures", "Model MAE EUR", seed="p3-mae"),
-        _card(656, 16, 300, 108, "_Measures", "Fair Value EUR", seed="p3-fv"),
-        _card(972, 16, 284, 108, "_Measures", "Fair Value OLS EUR", seed="p3-ols"),
+        _card(24, 16, 300, 108, M, "Model R2 Log", seed="p3-r2"),
+        _card(340, 16, 300, 108, M, "Model MAE EUR", seed="p3-mae"),
+        _card(656, 16, 300, 108, M, "Fair Value EUR", seed="p3-fv"),
+        _card(972, 16, 284, 108, M, "Fair Value OLS EUR", seed="p3-ols"),
         _table(
             24,
             140,
@@ -529,7 +537,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             280,
             "dim_player",
             "position",
-            [("_Measures", "Fair Value EUR"), ("_Measures", "Fair Value OLS EUR")],
+            [(M, "Fair Value EUR"), (M, "Fair Value OLS EUR")],
             "Fair value by position",
             seed="p3-bar",
         ),
@@ -543,7 +551,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
                 ("col", "fact_player_fair_value", "shap_driver_1", "Primary Driver"),
                 ("col", "fact_player_fair_value", "shap_driver_2", "Secondary Driver"),
                 ("col", "fact_player_fair_value", "shap_driver_3", "Third Driver"),
-                ("meas", "_Measures", "Valuation Gap EUR", "Gap"),
+                ("meas", M, "Valuation Gap EUR", "Gap"),
             ],
             "Top SHAP drivers per player",
             seed="p3-shap",
@@ -553,9 +561,9 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p4 = [
-        _card(24, 16, 400, 108, "_Measures", "Paid Transfer Fee EUR", seed="p4-fee"),
-        _card(440, 16, 400, 108, "_Measures", "Transfer Surplus EUR", seed="p4-surplus"),
-        _card(856, 16, 400, 108, "_Measures", "Club Transfer Efficiency %", seed="p4-eff"),
+        _card(24, 16, 400, 108, M, "Paid Transfer Fee EUR", seed="p4-fee"),
+        _card(440, 16, 400, 108, M, "Transfer Surplus EUR", seed="p4-surplus"),
+        _card(856, 16, 400, 108, M, "Club Transfer Efficiency %", seed="p4-eff"),
         _bar(
             24,
             140,
@@ -563,7 +571,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             560,
             "dim_club",
             "name",
-            [("_Measures", "Transfer Surplus EUR")],
+            [(M, "Transfer Surplus EUR")],
             "Buying clubs by surplus",
             seed="p4-bar",
         ),
@@ -574,10 +582,10 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             560,
             [
                 ("col", "dim_club", "name", "Buying Club"),
-                ("meas", "_Measures", "Paid Transfer Fee EUR", "Paid Fees"),
-                ("meas", "_Measures", "Transfer Surplus EUR", "Surplus"),
-                ("meas", "_Measures", "Club Transfer Efficiency %", "Efficiency"),
-                ("meas", "_Measures", "Transfer ROI %", "ROI 12m"),
+                ("meas", M, "Paid Transfer Fee EUR", "Paid Fees"),
+                ("meas", M, "Transfer Surplus EUR", "Surplus"),
+                ("meas", M, "Club Transfer Efficiency %", "Efficiency"),
+                ("meas", M, "Transfer ROI %", "ROI 12m"),
             ],
             "Club transfer efficiency",
             seed="p4-table",
@@ -586,9 +594,9 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p5 = [
-        _card(24, 16, 300, 108, "_Measures", "YoY Valuation Growth", seed="p5-yoy"),
-        _card(340, 16, 300, 108, "_Measures", "Age-Adjusted Fair Value", seed="p5-age"),
-        _card(656, 16, 300, 108, "_Measures", "Market Value EUR", seed="p5-mv"),
+        _card(24, 16, 300, 108, M, "YoY Valuation Growth", seed="p5-yoy"),
+        _card(340, 16, 300, 108, M, "Age-Adjusted Fair Value", seed="p5-age"),
+        _card(656, 16, 300, 108, M, "Market Value EUR", seed="p5-mv"),
         _slicer(972, 16, 284, 108, "dim_player", "position", "Position", seed="p5-pos"),
         _line(
             24,
@@ -597,7 +605,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             560,
             "fact_age_curve_point",
             "age",
-            [("_Measures", "Age-Adjusted Fair Value")],
+            [(M, "Age-Adjusted Fair Value")],
             "Position age curves",
             seed="p5-line",
         ),
@@ -618,9 +626,9 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p6 = [
-        _card(24, 16, 300, 108, "_Measures", "Peer Similarity Score", seed="p6-sim"),
-        _card(340, 16, 300, 108, "_Measures", "Peer Fair Value Gap EUR", seed="p6-gap"),
-        _card(656, 16, 300, 108, "_Measures", "Undervaluation Index", seed="p6-idx"),
+        _card(24, 16, 300, 108, M, "Peer Similarity Score", seed="p6-sim"),
+        _card(340, 16, 300, 108, M, "Peer Fair Value Gap EUR", seed="p6-gap"),
+        _card(656, 16, 300, 108, M, "Undervaluation Index", seed="p6-idx"),
         _slicer(972, 16, 284, 108, "dim_player", "position", "Position", seed="p6-pos"),
         _table(
             24,
@@ -656,9 +664,9 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p7 = [
-        _card(24, 16, 300, 108, "_Measures", "Transfer ROI %", seed="p7-roi"),
-        _card(340, 16, 300, 108, "_Measures", "Transfer ROI 24m %", seed="p7-roi24"),
-        _card(656, 16, 300, 108, "_Measures", "Paid Transfer Fee EUR", seed="p7-fee"),
+        _card(24, 16, 300, 108, M, "Transfer ROI %", seed="p7-roi"),
+        _card(340, 16, 300, 108, M, "Transfer ROI 24m %", seed="p7-roi24"),
+        _card(656, 16, 300, 108, M, "Paid Transfer Fee EUR", seed="p7-fee"),
         _slicer(972, 16, 284, 108, "dim_league_tier", "tier_group", "Tier group", seed="p7-tier"),
         _bar(
             24,
@@ -667,7 +675,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             560,
             "dim_league_tier",
             "league_name",
-            [("_Measures", "Transfer ROI %")],
+            [(M, "Transfer ROI %")],
             "Transfer ROI by league",
             seed="p7-bar",
         ),
@@ -679,9 +687,9 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             [
                 ("col", "dim_club", "name", "Buying Club"),
                 ("col", "dim_league_tier", "league_name", "League"),
-                ("meas", "_Measures", "Paid Transfer Fee EUR", "Fees"),
-                ("meas", "_Measures", "Transfer ROI %", "ROI 12m"),
-                ("meas", "_Measures", "Transfer Surplus EUR", "Surplus"),
+                ("meas", M, "Paid Transfer Fee EUR", "Fees"),
+                ("meas", M, "Transfer ROI %", "ROI 12m"),
+                ("meas", M, "Transfer Surplus EUR", "Surplus"),
             ],
             "Club × league arbitrage",
             seed="p7-table",
@@ -690,11 +698,11 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
     ]
 
     p8 = [
-        _card(24, 16, 240, 108, "_Measures", "Model R2 Log", seed="p8-r2"),
-        _card(276, 16, 240, 108, "_Measures", "Direct Lake Fallbacks", seed="p8-fb"),
-        _card(528, 16, 240, 108, "_Measures", "BPA Warnings", seed="p8-bpa"),
-        _card(780, 16, 230, 108, "_Measures", "VertiPaq Size MB", seed="p8-vp"),
-        _card(1022, 16, 234, 108, "_Measures", "BPA Errors", seed="p8-err"),
+        _card(24, 16, 240, 108, M, "Model R2 Log", seed="p8-r2"),
+        _card(276, 16, 240, 108, M, "Direct Lake Fallbacks", seed="p8-fb"),
+        _card(528, 16, 240, 108, M, "BPA Warnings", seed="p8-bpa"),
+        _card(780, 16, 230, 108, M, "VertiPaq Size MB", seed="p8-vp"),
+        _card(1022, 16, 234, 108, M, "BPA Errors", seed="p8-err"),
         _bar(
             24,
             140,
@@ -702,7 +710,7 @@ def build_showcase_report(*, include_latest_snapshot_filter: bool = True) -> dic
             280,
             "fact_model_diagnostics",
             "model_name",
-            [("_Measures", "Model R2 Log")],
+            [(M, "Model R2 Log")],
             "Model comparison (log R2)",
             seed="p8-models",
         ),

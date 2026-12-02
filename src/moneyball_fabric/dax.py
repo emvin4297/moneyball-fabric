@@ -39,13 +39,27 @@ CORE_MEASURES: list[tuple[str, str, str, str]] = [
     ),
     (
         "Model MAE EUR",
-        'CALCULATE ( AVERAGE ( fact_model_diagnostics[mae_eur] ), fact_model_diagnostics[split_name] = "test", LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree" )',
+        """CALCULATE (
+    AVERAGE ( fact_model_diagnostics[mae_eur] ),
+    fact_model_diagnostics[split_name] = "test",
+    OR (
+        LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree",
+        fact_model_diagnostics[model_name] IN { "lightgbm", "xgboost", "catboost" }
+    )
+)""",
         "€ #,0",
         "Model Quality",
     ),
     (
         "Model R2 Log",
-        'CALCULATE ( AVERAGE ( fact_model_diagnostics[r2_log] ), fact_model_diagnostics[split_name] = "test", LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree" )',
+        """CALCULATE (
+    AVERAGE ( fact_model_diagnostics[r2_log] ),
+    fact_model_diagnostics[split_name] = "test",
+    OR (
+        LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree",
+        fact_model_diagnostics[model_name] IN { "lightgbm", "xgboost", "catboost" }
+    )
+)""",
         "0.000",
         "Model Quality",
     ),

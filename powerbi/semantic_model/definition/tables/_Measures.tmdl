@@ -111,7 +111,10 @@ table _Measures
 			CALCULATE (
 			    AVERAGE ( fact_model_diagnostics[mae_eur] ),
 			    fact_model_diagnostics[split_name] = "test",
-			    LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree"
+			    OR (
+			        LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree",
+			        fact_model_diagnostics[model_name] IN { "lightgbm", "xgboost", "catboost" }
+			    )
 			)
 			```
 		formatString: € #,0
@@ -122,7 +125,10 @@ table _Measures
 			CALCULATE (
 			    AVERAGE ( fact_model_diagnostics[r2_log] ),
 			    fact_model_diagnostics[split_name] = "test",
-			    LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree"
+			    OR (
+			        LEFT ( fact_model_diagnostics[model_name], 4 ) = "tree",
+			        fact_model_diagnostics[model_name] IN { "lightgbm", "xgboost", "catboost" }
+			    )
 			)
 			```
 		formatString: 0.000

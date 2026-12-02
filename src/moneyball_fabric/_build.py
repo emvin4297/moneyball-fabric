@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-BUILD_ID = "0.2.1-20261202-bootstrap"
+BUILD_ID = "0.2.2-20261202-semantic"
 
 REQUIRED_MODULE_FILES: tuple[str, ...] = (
     "_build.py",
@@ -20,6 +20,7 @@ REQUIRED_MODULE_FILES: tuple[str, ...] = (
     "dq.py",
     "dax.py",
     "report.py",
+    "semantic.py",
     "age_curve.py",
     "roi.py",
     "career.py",
