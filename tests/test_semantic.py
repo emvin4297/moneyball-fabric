@@ -9,11 +9,14 @@ from moneyball_fabric.semantic import (
     apply_relationships,
     count_bpa_by_severity,
     fallback_table_count,
+    harden_model,
     iter_report_field_refs,
     logical_table_name,
+    measure_vertipaq_size,
     upsert_measures,
     validate_report_refs,
     vertipaq_total_bytes,
+    wait_for_model_refresh,
 )
 
 
@@ -27,9 +30,17 @@ class _Measure:
 
 
 class _Column:
-    def __init__(self, name, table):
+    def __init__(self, name, table, data_type="Int64"):
         self.Name = name
         self.Table = table
+        self.Type = "Data"
+        self.DataType = data_type
+        self.SummarizeBy = "Sum"
+        self.IsHidden = False
+        self.FormatString = ""
+        self.IsAvailableInMDX = True
+        self.Description = ""
+        self.IsKey = False
 
 
 class _Rel:
@@ -41,6 +52,7 @@ class _Rel:
 class _Table:
     def __init__(self, name, measures=(), columns=()):
         self.Name = name
+        self.Description = ""
         self.Measures = list(measures)
         self.Columns = [_Column(c, self) for c in columns]
 
@@ -115,6 +127,135 @@ def test_apply_relationships_counts_present_vs_added():
     assert out["relationships_already_present"] == 1
     assert out["relationships_added"] == 0
     assert any("fact_player_career" in item for item in out["relationships_skipped_missing_tables"])
+
+
+def test_apply_relationships_skips_missing_columns_until_framed():
+    dim = _Table("dim_player", columns=("player_id",))
+    fact = _Table("fact_player_career")
+    tom = _Tom([dim, fact])
+    out = apply_relationships(
+        tom,
+        [("fact_player_career", "player_id", "dim_player", "player_id", True)],
+    )
+    assert out["relationships_added"] == 0
+    assert out["relationships_skipped_missing_columns"]
+
+
+def test_apply_relationships_adds_when_keys_exist():
+    dim = _Table("dim_player", columns=("player_id",))
+    season = _Table("dim_season", columns=("season",))
+    fact = _Table("fact_player_career", columns=("player_id", "season"))
+    tom = _Tom([dim, season, fact])
+    out = apply_relationships(
+        tom,
+        [
+            ("fact_player_career", "player_id", "dim_player", "player_id", True),
+            ("fact_player_career", "season", "dim_season", "season", True),
+        ],
+    )
+    assert out["relationships_added"] == 2
+    assert out["relationships_already_present"] == 0
+    assert out["relationships_in_model"] == 2
+    assert tom.added_rels[0]["from_cardinality"] == "Many"
+
+
+def test_upsert_relocates_sprint_measures_onto_fair_value():
+    home = _Table("fact_player_fair_value")
+    hidden = _Table("_Measures")
+    hidden.Measures.append(_Measure("Transfer ROI %", hidden))
+    tom = _Tom([home, hidden])
+    result = upsert_measures(tom, [("Transfer ROI %", "1", "0.0%", "Transfers")])
+    assert result["home_table"] == "fact_player_fair_value"
+    assert result["measures_added"] == 1
+    assert result["measures_relocated_from_hidden"] == 1
+    assert [m.Name for m in hidden.Measures] == []
+    assert any(row["measure_name"] == "Transfer ROI %" for row in tom.added_measures)
+
+
+def test_harden_model_hides_keys_and_sets_summarize_none():
+    fact = _Table("fact_transfers_roi", columns=("player_id", "to_club_id", "roi_12m_pct", "transfer_fee"))
+    fact.Columns[2].DataType = "Double"
+    fact.Columns[3].DataType = "Double"
+    tom = _Tom([fact])
+    stats = harden_model(tom)["hardening"]
+    assert fact.Columns[0].IsHidden is True
+    assert fact.Columns[1].IsHidden is True
+    assert fact.Columns[0].SummarizeBy == "None"
+    assert stats["hidden"] >= 2
+    assert stats["summarize_none"] >= 2
+    assert fact.Description
+
+
+def test_wait_for_model_refresh_polls_until_completed():
+    class Labs:
+        def __init__(self):
+            self.history = [
+                pd.DataFrame({"Status": ["InProgress"], "StartTime": [1]}),
+                pd.DataFrame({"Status": ["Completed"], "StartTime": [2]}),
+            ]
+
+        def refresh_semantic_model(self, dataset, workspace, wait_for_completion=False, **kwargs):
+            self.waited = wait_for_completion
+
+        def get_semantic_model_refresh_history(self, dataset, workspace):
+            return self.history.pop(0)
+
+    labs = Labs()
+    slept = []
+    out = wait_for_model_refresh(
+        labs,
+        None,
+        dataset="Moneyball Fair Value",
+        workspace="ws",
+        poll_s=0.01,
+        settle_s=0.01,
+        sleep=slept.append,
+    )
+    assert out["status"] == "completed"
+    assert labs.waited is True
+    assert slept
+
+
+def test_measure_vertipaq_size_retries_then_uses_dax_fallback():
+    class Labs:
+        def vertipaq_analyzer(self, dataset, workspace):
+            raise RuntimeError("FabricAdomdException")
+
+        def list_tables(self, dataset, workspace, extended=True):
+            raise RuntimeError("no list_tables")
+
+    class Fabric:
+        def evaluate_dax(self, dataset, workspace, dax_string):
+            if "STORAGETABLECOLUMNSEGMENTS" in dax_string:
+                return pd.DataFrame({"TABLE_ID": [1, 2], "USED_SIZE": [100, 250]})
+            return pd.DataFrame({"Value": [1]})
+
+    out = measure_vertipaq_size(
+        Labs(),
+        Fabric(),
+        dataset="ds",
+        workspace="ws",
+        retries=2,
+        sleep=lambda _s: None,
+    )
+    assert out["vertipaq_total_size_bytes"] == 350
+    assert out["vertipaq_method"] == "evaluate_dax_INFO.STORAGETABLECOLUMNSEGMENTS"
+    assert out["vertipaq_error"] is None
+
+
+def test_measure_vertipaq_size_never_reports_fake_zero():
+    class Labs:
+        def vertipaq_analyzer(self, dataset, workspace):
+            raise RuntimeError("boom")
+
+        def list_tables(self, dataset, workspace, extended=True):
+            return pd.DataFrame({"Name": ["a"], "Total Size": [0]})
+
+    out = measure_vertipaq_size(
+        Labs(), None, dataset="ds", workspace="ws", retries=1, sleep=lambda _s: None
+    )
+    assert out["vertipaq_total_size_bytes"] is None
+    assert out["vertipaq_method"] == "failed"
 
 
 def test_add_entity_table_skips_present():

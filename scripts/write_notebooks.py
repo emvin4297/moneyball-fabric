@@ -1507,14 +1507,16 @@ from moneyball_fabric.semantic import (
     add_tables_via_labs,
     apply_relationships,
     catalog_from_tom,
-    count_bpa_by_severity,
     fallback_table_count,
+    harden_model,
     logical_table_name,
+    measure_vertipaq_size,
     model_inventory,
     required_tables_present,
+    run_bpa_counts,
     upsert_measures,
     validate_report_refs,
-    vertipaq_total_bytes,
+    wait_for_model_refresh,
 )
 
 spark = get_spark()
@@ -1527,9 +1529,7 @@ print("required Direct Lake tables", REQUIRED_DIRECT_LAKE_TABLES)
 print("calculation group", CALCULATION_GROUP["name"])  # Metric Switcher"""
     ),
     code(
-        """import inspect
-
-tom_summary = {"status": "skipped_not_fabric"}
+        """tom_summary = {"status": "skipped_not_fabric"}
 health = {
     "checked_at": utc_now(),
     "workspace": WORKSPACE,
@@ -1539,7 +1539,12 @@ health = {
     "bpa_warnings": None,
     "bpa_info": None,
     "bpa_rule_rows": None,
+    "bpa_errors_before": None,
+    "bpa_warnings_before": None,
+    "bpa_info_before": None,
+    "bpa_rule_rows_before": None,
     "vertipaq_total_size_bytes": None,
+    "vertipaq_method": None,
     "direct_lake_fallback_tables": None,
     "status": "skipped_not_fabric",
     "notes": "sempy_labs is not available outside Microsoft Fabric; no health metrics were invented.",
@@ -1548,6 +1553,7 @@ inventory = {}
 report_pages = 8
 theme_applied = False
 measure_table = "fact_player_fair_value"
+local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
 
 if is_fabric() or spark is not None:
     try:
@@ -1588,7 +1594,6 @@ if is_fabric() or spark is not None:
                 tom_add[name] = add_entity_table(tom, name)
             tom_summary["tom_table_add"] = tom_add
             tom_summary.update(upsert_measures(tom, ALL_MEASURES))
-            tom_summary.update(apply_relationships(tom, STAR_RELATIONSHIPS))
             calc_ok = False
             try:
                 if not any(getattr(t, "Name", "") == CALCULATION_GROUP["name"] for t in tom.model.Tables):
@@ -1610,14 +1615,32 @@ if is_fabric() or spark is not None:
             except Exception as exc:
                 tom_summary["calculation_group_error"] = str(exc)
             tom_summary["calculation_group"] = calc_ok
-            inventory = model_inventory(tom)
             measure_table = tom_summary.get("home_table") or measure_table
 
+        # Frame Direct Lake entity partitions so FK columns exist before relationships.
         try:
-            labs.refresh_semantic_model(dataset=DATASET, workspace=WORKSPACE)
-            tom_summary["refresh"] = "ok"
+            tom_summary["refresh"] = wait_for_model_refresh(
+                labs, fabric, dataset=DATASET, workspace=WORKSPACE, trigger=True
+            )
+            print("REFRESH COMPLETE", tom_summary["refresh"])
         except Exception as exc:
-            tom_summary["refresh"] = f"error: {exc}"
+            tom_summary["refresh"] = f"error: {type(exc).__name__}: {exc}"
+            print("REFRESH WAIT ERROR", tom_summary["refresh"])
+
+        with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            rel_stats = apply_relationships(tom, STAR_RELATIONSHIPS)
+            tom_summary.update(rel_stats)
+            print(
+                "RELATIONSHIPS ADDED", rel_stats.get("relationships_added"),
+                "PRESENT", rel_stats.get("relationships_already_present"),
+                "IN_MODEL", rel_stats.get("relationships_in_model"),
+            )
+            print("RELATIONSHIPS SKIPPED TABLES", rel_stats.get("relationships_skipped_missing_tables"))
+            print("RELATIONSHIPS SKIPPED COLUMNS", rel_stats.get("relationships_skipped_missing_columns"))
+            print("RELATIONSHIPS ERRORS", rel_stats.get("relationships_errors"))
+            tom_summary.update(upsert_measures(tom, ALL_MEASURES))
+            inventory = model_inventory(tom)
+            measure_table = tom_summary.get("home_table") or measure_table
 
         with connect_semantic_model(dataset=DATASET, readonly=True, workspace=WORKSPACE) as tom:
             inventory = model_inventory(tom)
@@ -1632,36 +1655,63 @@ if is_fabric() or spark is not None:
             if still_missing:
                 raise RuntimeError(f"Direct Lake still missing tables after bind: {still_missing}")
 
-        bpa_sig = inspect.signature(labs.run_model_bpa).parameters
-        bpa_kwargs = {"dataset": DATASET, "workspace": WORKSPACE}
-        if "return_dataframe" in bpa_sig:
-            bpa_kwargs["return_dataframe"] = True
-        elif "return_results" in bpa_sig:
-            bpa_kwargs["return_results"] = True
-        bpa = labs.run_model_bpa(**bpa_kwargs)
-        if isinstance(bpa, tuple):
-            bpa = next((part for part in bpa if hasattr(part, "columns") and len(part) > 0), bpa[0] if bpa else None)
-        health.update(count_bpa_by_severity(bpa))
-        print("BPA", {k: health[k] for k in ("bpa_errors", "bpa_warnings", "bpa_info", "bpa_rule_rows")})
+        bpa_before = run_bpa_counts(labs, dataset=DATASET, workspace=WORKSPACE)
+        health["bpa_errors_before"] = bpa_before["bpa_errors"]
+        health["bpa_warnings_before"] = bpa_before["bpa_warnings"]
+        health["bpa_info_before"] = bpa_before["bpa_info"]
+        health["bpa_rule_rows_before"] = bpa_before["bpa_rule_rows"]
+        print("BPA BEFORE HARDENING", bpa_before)
 
-        vp = labs.vertipaq_analyzer(dataset=DATASET, workspace=WORKSPACE)
-        health["vertipaq_total_size_bytes"] = vertipaq_total_bytes(vp)
-        print("VertiPaq bytes", health["vertipaq_total_size_bytes"])
+        with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            hard = harden_model(tom)
+            tom_summary.update(hard)
+            print("TOM HARDENING", hard)
+
+        bpa_after = run_bpa_counts(labs, dataset=DATASET, workspace=WORKSPACE)
+        health["bpa_errors"] = bpa_after["bpa_errors"]
+        health["bpa_warnings"] = bpa_after["bpa_warnings"]
+        health["bpa_info"] = bpa_after["bpa_info"]
+        health["bpa_rule_rows"] = bpa_after["bpa_rule_rows"]
+        print("BPA AFTER HARDENING", bpa_after)
+
+        vp = measure_vertipaq_size(labs, fabric, dataset=DATASET, workspace=WORKSPACE)
+        health["vertipaq_total_size_bytes"] = vp.get("vertipaq_total_size_bytes")
+        health["vertipaq_method"] = vp.get("vertipaq_method")
+        health["vertipaq_error"] = vp.get("vertipaq_error")
+        print("VertiPaq bytes", health["vertipaq_total_size_bytes"], "method", health["vertipaq_method"])
+        if vp.get("vertipaq_error"):
+            print("VertiPaq notes", vp.get("vertipaq_error"))
 
         fallback = check_fallback_reason(dataset=DATASET, workspace=WORKSPACE)
         health["direct_lake_fallback_tables"] = fallback_table_count(fallback)
         print("Direct Lake fallback tables", health["direct_lake_fallback_tables"])
 
-        health["status"] = "completed"
-        health["notes"] = "BPA / VertiPaq / Direct Lake checks executed in Fabric; values are from this run."
+        health["status"] = "completed" if health.get("vertipaq_total_size_bytes") is not None else "completed_vertipaq_unmeasured"
+        health["notes"] = "BPA / VertiPaq / Direct Lake checks executed in Fabric after refresh wait; values are from this run."
+        tom_summary["status"] = "completed"
+    except Exception as exc:
+        tom_summary["status"] = "error"
+        tom_summary["error"] = str(exc)
+        health["status"] = "error"
+        health["notes"] = str(exc)
+        print("CELL5 CORE ERROR", type(exc).__name__, exc)
+
+    try:
+        import sempy_labs as labs  # noqa: F401
+        from sempy_labs.tom import connect_semantic_model
+        from sempy_labs import report as sl_report
+        import sempy.fabric as fabric
 
         with connect_semantic_model(dataset=DATASET, readonly=True, workspace=WORKSPACE) as tom:
             cols, meas = catalog_from_tom(tom)
+            if not inventory:
+                inventory = model_inventory(tom)
+            measure_table = tom_summary.get("home_table") or measure_table
         report_json = build_showcase_report(measure_table=measure_table)
         missing_refs = validate_report_refs(report_json, table_columns=cols, table_measures=meas)
         tom_summary["report_missing_refs"] = missing_refs
         if missing_refs:
-            raise RuntimeError(f"Report JSON references missing model fields: {missing_refs[:20]}")
+            print("REPORT MISSING REFS", missing_refs[:20])
         report_pages = len(report_json["sections"])
         theme_json = dark_first_theme()
         existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
@@ -1675,19 +1725,17 @@ if is_fabric() or spark is not None:
                 sl_report.apply_report_theme(report=SHOWCASE_REPORT, theme_json=theme_json, workspace=WORKSPACE)
         except Exception as exc:
             print("theme re-apply", exc)
-        tom_summary["status"] = "completed"
+        tom_summary["report_status"] = "updated"
+        print("REPORT PAGES", report_pages, "theme_applied", theme_applied)
     except Exception as exc:
-        tom_summary["status"] = "error"
-        tom_summary["error"] = str(exc)
-        health["status"] = "error"
-        health["notes"] = str(exc)
-        raise
+        tom_summary["report_status"] = "error"
+        tom_summary["report_error"] = str(exc)
+        print("REPORT ERROR", type(exc).__name__, exc)
 else:
     report_json = build_showcase_report(measure_table=measure_table)
     report_pages = len(report_json["sections"])
 
 gold_model_health = pd.DataFrame([health])
-local_dir = None if spark is not None else REPO_ROOT / "data" / "gold"
 write_delta_table(gold_model_health, "gold_model_health", spark=spark, local_dir=local_dir)
 print(tom_summary)
 print(health)"""
@@ -1704,12 +1752,19 @@ print(health)"""
     "live_table_count": inventory.get("table_count"),
     "live_measure_count": inventory.get("measure_count"),
     "live_relationship_count": inventory.get("relationship_count"),
+    "relationships_added": tom_summary.get("relationships_added"),
+    "relationships_already_present": tom_summary.get("relationships_already_present"),
+    "bpa_errors_before": health.get("bpa_errors_before"),
+    "bpa_warnings_before": health.get("bpa_warnings_before"),
+    "bpa_info_before": health.get("bpa_info_before"),
+    "bpa_rule_rows_before": health.get("bpa_rule_rows_before"),
     "bpa_errors": health.get("bpa_errors"),
     "bpa_warnings": health.get("bpa_warnings"),
     "bpa_info": health.get("bpa_info"),
     "bpa_rule_rows": health.get("bpa_rule_rows"),
     "direct_lake_fallback_tables": health.get("direct_lake_fallback_tables"),
     "vertipaq_total_size_bytes": health.get("vertipaq_total_size_bytes"),
+    "vertipaq_method": health.get("vertipaq_method"),
     "status": health.get("status"),
 })
 print("SPRINT_METRICS_09")

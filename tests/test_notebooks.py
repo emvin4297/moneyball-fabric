@@ -176,8 +176,14 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "build_showcase_report" in code09
     assert "upsert_measures" in code09
     assert "all_measures" in code09 or "upsert_measures" in code09
-    assert "return_dataframe" in code09
-    assert "count_bpa_by_severity" in code09
-    assert "vertipaq_total_bytes" in code09
+    assert "wait_for_model_refresh" in code09
+    assert "harden_model" in code09
+    assert "measure_vertipaq_size" in code09
+    assert "run_bpa_counts" in code09
+    assert "bpa_warnings_before" in code09
+    assert "RELATIONSHIPS ADDED" in code09
+    assert "SPRINT_METRICS_09" in code09
     assert "REQUIRED_DIRECT_LAKE_TABLES" in code09
     assert "raise RuntimeError" in code09 or "raise" in code09
+    assert "CELL5 CORE ERROR" in code09
+    assert "REPORT PAGES" in code09

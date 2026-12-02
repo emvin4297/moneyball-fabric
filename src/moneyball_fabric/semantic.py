@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import json
-from typing import Any, Iterable
+import time
+from typing import Any, Callable, Iterable
 
 from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, STAR_RELATIONSHIPS
 
@@ -24,6 +26,125 @@ REQUIRED_DIRECT_LAKE_TABLES: tuple[str, ...] = (
 )
 
 LIVE_MEASURE_HOME_DEFAULT = "fact_player_fair_value"
+
+HIDE_EXACT = {
+    "date_key",
+    "club_id",
+    "player_id",
+    "competition_id",
+    "season_id",
+    "from_club_id",
+    "to_club_id",
+    "current_club_id",
+    "current_club_domestic_competition_id",
+    "target_player_id",
+    "similar_player_id",
+    "transfer_id",
+    "from_competition_id",
+    "to_competition_id",
+}
+
+PROTECTED_COLS = {
+    ("dim_player", "name"),
+    ("dim_player", "position"),
+    ("dim_club", "name"),
+    ("dim_competition", "league_name"),
+    ("dim_season", "season_label"),
+    ("dim_date", "date"),
+    ("dim_league_tier", "league_name"),
+    ("dim_league_tier", "tier_group"),
+    ("dim_age_curve", "position"),
+    ("dim_age_curve", "peak_age"),
+    ("dim_age_curve", "r2"),
+    ("dim_age_curve", "n_obs"),
+    ("fact_player_fair_value", "shap_driver_1_label"),
+    ("fact_player_fair_value", "shap_driver_2_label"),
+    ("fact_player_fair_value", "shap_driver_3_label"),
+    ("fact_player_fair_value", "is_latest_snapshot"),
+    ("fact_player_fair_value", "split_name"),
+    ("fact_player_valuation_history", "date"),
+    ("fact_player_valuation_history", "market_value_in_eur"),
+    ("fact_age_curve_point", "age"),
+    ("fact_age_curve_point", "position"),
+    ("fact_player_similarity", "similarity_score"),
+    ("fact_player_similarity", "fair_value_gap_eur"),
+    ("fact_player_similarity", "target_name"),
+    ("fact_player_similarity", "similar_name"),
+    ("fact_player_similarity", "rank"),
+    ("fact_player_similarity", "market_value_gap_eur"),
+    ("fact_transfers_roi", "roi_12m_pct"),
+    ("fact_transfers_roi", "transfer_fee"),
+}
+
+PROTECTED_TABLES = {
+    "gold_model_metrics",
+    "fact_model_diagnostics",
+    "gold_model_health",
+    "gold_model_diagnostics",
+    "gold_data_quality_results",
+    "gold_sprint_metrics",
+}
+
+TABLE_DESC = {
+    "dim_player": "Player dimension (Transfermarkt): name, position, nationality, birth date.",
+    "dim_club": "Club dimension: club name and domestic competition.",
+    "dim_competition": "Competition / league dimension used for league slicers.",
+    "dim_season": "Season dimension (season_label such as 2025/26).",
+    "dim_date": "Calendar date dimension (marked as date table).",
+    "dim_league_tier": "Competition tier / strength grouping for league-arbitrage views.",
+    "dim_age_curve": "Position-level quadratic age curve (peak age, R2, observation count).",
+    "fact_player_fair_value": "One row per player snapshot: market value, tree/OLS fair value, valuation gap, undervalued z-score and top-3 SHAP drivers. Holds all DAX measures.",
+    "fact_player_valuation": "Observed Transfermarkt market-value listings over time.",
+    "fact_transfer": "Player transfers incl. fee and paid-transfer flag.",
+    "fact_paid_transfer_eval": "Paid transfers evaluated against model fair value (transfer surplus).",
+    "fact_model_diagnostics": "OLS vs. LightGBM/XGBoost/CatBoost diagnostics per split (rows, log R2, MAE, MedAE).",
+    "fact_player_valuation_history": "Full player valuation history with YoY growth for trajectory visuals.",
+    "fact_transfers_roi": "Paid transfers with 12/24-month market-value ROI vs fee.",
+    "fact_player_career": "Player x season minutes, availability and per-90 efficiency, plus career-to-date.",
+    "fact_player_similarity": "Replacement Finder cosine/kNN peers per target player.",
+    "fact_age_curve_point": "Age-curve fitted points used by the Valuation Trajectory page.",
+    "gold_model_diagnostics": "Residual/calibration groups plus split-level model comparison.",
+    "gold_data_quality_results": "Great-Expectations-style PySpark check results from notebook 08.",
+    "gold_sprint_metrics": "Per-notebook sprint metric dump (never invented).",
+    "gold_model_health": "Governance run log: BPA, VertiPaq and Direct Lake fallback checks.",
+    "gold_model_metrics": "Headline model quality metrics for the showcase.",
+}
+
+MEASURE_DESC = {
+    "Market Value EUR": "Latest-snapshot market value per player, summed over the current filter context.",
+    "Fair Value EUR": "Latest-snapshot LightGBM (tree) fair value per player, summed over the current filter context.",
+    "Fair Value OLS EUR": "Latest-snapshot OLS baseline fair value per player, summed over the current filter context.",
+    "Valuation Gap EUR": "Fair value minus market value (latest snapshot); positive = undervalued.",
+    "Valuation Gap %": "Valuation Gap EUR divided by Market Value EUR.",
+    "Observed Market Value (listings) EUR": "Sum of observed Transfermarkt market-value listings.",
+    "Undervalued Score": "Average undervalued z-score over latest snapshots; higher = more undervalued.",
+    "Players Evaluated": "Distinct players with a model fair value in the current filter context.",
+    "Paid Transfer Fee EUR": "Total fees of paid transfers.",
+    "Transfer Surplus EUR": "Fair value at transfer minus fee paid, summed over evaluated paid transfers.",
+    "Club Transfer Efficiency %": "Transfer Surplus EUR divided by Paid Transfer Fee EUR.",
+    "Model MAE EUR": "Mean absolute error (EUR) of the tree model on the test split.",
+    "Model R2 Log": "R-squared on log(value) of the tree model on the test split.",
+    "YoY Valuation Growth": "Average year-over-year market-value growth from fact_player_valuation_history.",
+    "Transfer ROI %": "Average 12-month market-value ROI versus transfer fee.",
+    "Transfer ROI 24m %": "Average 24-month market-value ROI versus transfer fee.",
+    "Undervaluation Index": "Min-max scaled Undervalued Score in the current filter context.",
+    "Age-Adjusted Fair Value": "Fair value after age-curve residual adjustment.",
+    "Dynamic Top-N Rank": "Dense rank of Undervalued Score over selected players.",
+    "Peer Similarity Score": "Average Replacement Finder cosine similarity.",
+    "Peer Fair Value Gap EUR": "Average fair-value gap versus similar players.",
+    "Direct Lake Fallbacks": "Count of Direct Lake tables that fell back to DirectQuery/import.",
+    "BPA Warnings": "Best Practice Analyzer warning count from the latest governance run.",
+    "BPA Errors": "Best Practice Analyzer error count from the latest governance run.",
+    "VertiPaq Size MB": "Semantic model VertiPaq size in megabytes from the latest governance run.",
+}
+
+NUMERIC_TYPES = {"Int64", "Double", "Decimal", "Int32", "Int16", "int64", "float64"}
+INT_TYPES = {"Int64", "Int32", "Int16", "int64"}
+PLAIN_INT_HINTS = ("year", "season", "rank", "shirt")
+
+_REFRESH_OK = ("complet", "success", "succeed", "finished", "done")
+_REFRESH_BAD = ("fail", "cancel", "disabled", "abort")
+_REFRESH_BUSY = ("progress", "pending", "running", "queued", "notstarted", "not started", "unknown")
 
 
 def logical_table_name(name: str | None) -> str:
@@ -71,11 +192,40 @@ def iter_measures(tom: Any) -> list[tuple[str, Any]]:
 
 
 def measure_home_table(tom: Any, default: str = LIVE_MEASURE_HOME_DEFAULT) -> str:
+    """Prefer the live 05 home table so the 8-page report can bind sprint measures."""
+    resolved = resolve_table_name(tom, default)
+    if resolved:
+        return resolved
     indexed = {measure.Name: table for table, measure in iter_measures(tom)}
     for name, _, _, _ in ALL_MEASURES:
         if name in indexed and indexed[name]:
             return indexed[name]
-    return resolve_table_name(tom, default) or default
+    return default
+
+
+def remove_measure(tom: Any, table_name: str, measure_name: str) -> bool:
+    table = next((t for t in tom.model.Tables if t.Name == table_name), None)
+    if table is None:
+        return False
+    measures = getattr(table, "Measures", None)
+    if measures is None:
+        return False
+    if hasattr(measures, "Remove"):
+        try:
+            measures.Remove(measure_name)
+            return True
+        except Exception:
+            try:
+                item = next(m for m in measures if getattr(m, "Name", None) == measure_name)
+                measures.Remove(item)
+                return True
+            except Exception:
+                return False
+    kept = [m for m in list(measures) if getattr(m, "Name", None) != measure_name]
+    if len(kept) == len(list(measures)):
+        return False
+    table.Measures = kept
+    return True
 
 
 def upsert_measures(
@@ -84,38 +234,48 @@ def upsert_measures(
     *,
     default_table: str = LIVE_MEASURE_HOME_DEFAULT,
 ) -> dict[str, Any]:
-    """Update existing measures wherever they live; add missing ones on the live home table."""
-    indexed = {measure.Name: (table, measure) for table, measure in iter_measures(tom)}
+    """Update existing measures wherever they live; ensure copies on the live home table."""
+    indexed: dict[str, list[tuple[str, Any]]] = {}
+    for table, measure in iter_measures(tom):
+        indexed.setdefault(measure.Name, []).append((table, measure))
     home = measure_home_table(tom, default=default_table)
-    created = updated = 0
+    created = updated = relocated = 0
     skipped: list[str] = []
     for name, expression, fmt, folder in measures:
-        hit = indexed.get(name)
-        if hit is not None:
-            table, measure = hit
+        hits = indexed.get(name, [])
+        for table, measure in hits:
             try:
                 measure.Expression = expression
                 measure.FormatString = fmt
                 measure.DisplayFolder = folder
+                if not (getattr(measure, "Description", None) or "").strip():
+                    measure.Description = MEASURE_DESC.get(name, f"DAX measure ({folder}).")
                 updated += 1
             except Exception as exc:
                 skipped.append(f"{name}@{table}: {exc}")
-            continue
-        try:
-            tom.add_measure(
-                table_name=home,
-                measure_name=name,
-                expression=expression,
-                format_string=fmt,
-                display_folder=folder,
-            )
-            created += 1
-        except Exception as exc:
-            skipped.append(f"{name}@{home}: {exc}")
+        on_home = any(logical_table_name(table) == logical_table_name(home) for table, _ in hits)
+        if not on_home:
+            try:
+                tom.add_measure(
+                    table_name=home,
+                    measure_name=name,
+                    expression=expression,
+                    format_string=fmt,
+                    display_folder=folder,
+                )
+                created += 1
+            except Exception as exc:
+                skipped.append(f"{name}@{home}: {exc}")
+        for table, _measure in hits:
+            hidden_table = logical_table_name(table).lower() in {"_measures", "measures"}
+            if hidden_table and logical_table_name(table) != logical_table_name(home):
+                if remove_measure(tom, table, name):
+                    relocated += 1
     return {
         "home_table": home,
         "measures_added": created,
         "measures_updated": updated,
+        "measures_relocated_from_hidden": relocated,
         "measures_skipped": skipped,
     }
 
@@ -139,6 +299,111 @@ def relationship_tuple(rel: Any) -> tuple[str, str, str, str]:
     )
 
 
+def table_column_names(tom: Any, table_name: str) -> set[str]:
+    table = next((t for t in tom.model.Tables if t.Name == table_name), None)
+    if table is None:
+        return set()
+    return {str(c.Name) for c in getattr(table, "Columns", []) or []}
+
+
+def _add_relationship_tom_object(
+    tom: Any, left: str, from_col: str, right: str, to_col: str, active: bool
+) -> None:
+    from_table = next(t for t in tom.model.Tables if t.Name == left)
+    to_table = next(t for t in tom.model.Tables if t.Name == right)
+    from_column = next(c for c in from_table.Columns if c.Name == from_col)
+    to_column = next(c for c in to_table.Columns if c.Name == to_col)
+    rels = tom.model.Relationships
+    sample = next(iter(rels), None)
+    rel: Any
+    if sample is not None:
+        rel = type(sample)()
+    else:
+        from Microsoft.AnalysisServices.Tabular import (  # type: ignore
+            RelationshipEndCardinality,
+            SingleColumnRelationship,
+        )
+
+        rel = SingleColumnRelationship()
+        rel.FromCardinality = RelationshipEndCardinality.Many
+        rel.ToCardinality = RelationshipEndCardinality.One
+    rel.FromColumn = from_column
+    rel.ToColumn = to_column
+    if hasattr(rel, "IsActive"):
+        rel.IsActive = bool(active)
+    name = f"{logical_table_name(left)}_{from_col}__{logical_table_name(right)}_{to_col}"
+    if hasattr(rel, "Name"):
+        rel.Name = name[:100]
+    if hasattr(rels, "Add"):
+        rels.Add(rel)
+    else:
+        rels.append(rel)
+
+
+def try_add_relationship(
+    tom: Any, left: str, from_col: str, right: str, to_col: str, active: bool
+) -> None:
+    """Try several sempy_labs / TOM signatures. Raises the last error if all fail."""
+    add_fn = getattr(tom, "add_relationship", None)
+    attempts: list[str] = []
+    kw_attempts: list[dict[str, Any]] = [
+        {
+            "from_table": left,
+            "from_column": from_col,
+            "to_table": right,
+            "to_column": to_col,
+            "from_cardinality": "Many",
+            "to_cardinality": "One",
+            "is_active": active,
+        },
+        {
+            "from_table": left,
+            "from_column": from_col,
+            "to_table": right,
+            "to_column": to_col,
+            "from_cardinality": "many",
+            "to_cardinality": "one",
+            "is_active": active,
+        },
+        {
+            "from_table": left,
+            "from_column": from_col,
+            "to_table": right,
+            "to_column": to_col,
+            "from_cardinality": "One",
+            "to_cardinality": "One",
+            "is_active": active,
+        },
+        {
+            "from_table": left,
+            "from_column": from_col,
+            "to_table": right,
+            "to_column": to_col,
+            "is_active": active,
+        },
+    ]
+    if callable(add_fn):
+        for kwargs in kw_attempts:
+            try:
+                add_fn(**kwargs)
+                return
+            except TypeError as exc:
+                attempts.append(f"kwargs TypeError: {exc}")
+                try:
+                    add_fn(left, from_col, right, to_col, "Many", "One", active)
+                    return
+                except Exception as exc2:
+                    attempts.append(f"positional: {exc2}")
+            except Exception as exc:
+                attempts.append(str(exc))
+    try:
+        _add_relationship_tom_object(tom, left, from_col, right, to_col, active)
+        return
+    except Exception as exc:
+        attempts.append(f"tom_object: {exc}")
+    raise RuntimeError("; ".join(attempts[-6:]) or "add_relationship failed")
+
+
 def apply_relationships(
     tom: Any, relationships: Iterable[tuple[str, str, str, str, bool]] = STAR_RELATIONSHIPS
 ) -> dict[str, Any]:
@@ -146,27 +411,28 @@ def apply_relationships(
     added = 0
     already = 0
     skipped_missing: list[str] = []
+    skipped_columns: list[str] = []
     errors: list[str] = []
     for from_table, from_col, to_table, to_col, active in relationships:
         left = resolve_table_name(tom, from_table)
         right = resolve_table_name(tom, to_table)
+        label = f"{from_table}[{from_col}] -> {to_table}[{to_col}]"
         if left is None or right is None:
-            skipped_missing.append(f"{from_table}[{from_col}] -> {to_table}[{to_col}]")
+            skipped_missing.append(label)
+            continue
+        left_cols = table_column_names(tom, left)
+        right_cols = table_column_names(tom, right)
+        if from_col not in left_cols or to_col not in right_cols:
+            skipped_columns.append(
+                f"{label} (have {from_table}={sorted(left_cols)[:12]} {to_table}={sorted(right_cols)[:12]})"
+            )
             continue
         key = (logical_table_name(left), from_col, logical_table_name(right), to_col)
         if key in existing:
             already += 1
             continue
         try:
-            tom.add_relationship(
-                from_table=left,
-                from_column=from_col,
-                to_table=right,
-                to_column=to_col,
-                from_cardinality="Many",
-                to_cardinality="One",
-                is_active=active,
-            )
+            try_add_relationship(tom, left, from_col, right, to_col, active)
             added += 1
             existing.add(key)
         except Exception as exc:
@@ -175,6 +441,7 @@ def apply_relationships(
         "relationships_added": added,
         "relationships_already_present": already,
         "relationships_skipped_missing_tables": skipped_missing,
+        "relationships_skipped_missing_columns": skipped_columns,
         "relationships_errors": errors,
         "relationships_in_model": len(existing),
     }
@@ -256,6 +523,254 @@ def add_tables_via_labs(
     return {"added": added, "errors": errors}
 
 
+def _status_text(row: Any) -> str:
+    if row is None:
+        return ""
+    if isinstance(row, dict):
+        for key, value in row.items():
+            if "status" in str(key).lower() or "state" in str(key).lower():
+                return str(value)
+        return " ".join(str(v) for v in row.values())
+    return str(row)
+
+
+def _classify_refresh_status(text: str) -> str:
+    lower = str(text or "").lower()
+    if any(token in lower for token in _REFRESH_BAD):
+        return "failed"
+    if any(token in lower for token in _REFRESH_OK):
+        return "completed"
+    if any(token in lower for token in _REFRESH_BUSY):
+        return "in_progress"
+    if not lower.strip():
+        return "unknown"
+    return "unknown"
+
+
+def _latest_refresh_row(labs: Any, fabric: Any | None, dataset: str, workspace: str) -> Any:
+    objects = [obj for obj in (labs, fabric) if obj is not None]
+    for obj in objects:
+        for name in (
+            "get_semantic_model_refresh_history",
+            "list_refresh_requests",
+            "get_refresh_history",
+            "list_semantic_model_refreshes",
+        ):
+            fn = getattr(obj, name, None)
+            if not callable(fn):
+                continue
+            hist = None
+            try:
+                hist = fn(dataset=dataset, workspace=workspace)
+            except TypeError:
+                try:
+                    hist = fn(dataset, workspace)
+                except Exception:
+                    hist = None
+            except Exception:
+                hist = None
+            if hist is None or not hasattr(hist, "iloc") or len(hist) == 0:
+                continue
+            time_col = next(
+                (
+                    c
+                    for c in hist.columns
+                    if any(token in str(c).lower() for token in ("start", "time", "request", "id"))
+                ),
+                None,
+            )
+            ordered = hist.sort_values(time_col) if time_col is not None else hist
+            return ordered.iloc[-1].to_dict()
+    return None
+
+
+def _engine_ready(fabric: Any | None, dataset: str, workspace: str) -> bool:
+    if fabric is None:
+        return True
+    dax_fn = getattr(fabric, "evaluate_dax", None)
+    if not callable(dax_fn):
+        return True
+    try:
+        try:
+            dax_fn(dataset=dataset, workspace=workspace, dax_string="EVALUATE { 1 }")
+        except TypeError:
+            dax_fn(dataset, "EVALUATE { 1 }", workspace)
+        return True
+    except Exception:
+        return False
+
+
+def wait_for_model_refresh(
+    labs: Any,
+    fabric: Any | None = None,
+    *,
+    dataset: str,
+    workspace: str,
+    timeout_s: float = 1800,
+    poll_s: float = 8,
+    settle_s: float = 8,
+    trigger: bool = True,
+    sleep: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Trigger a semantic-model refresh and poll until it is no longer in progress."""
+    sleeper = sleep or time.sleep
+    started = time.time()
+    notes: list[str] = []
+    triggered = False
+    if trigger:
+        fn = getattr(labs, "refresh_semantic_model", None)
+        if callable(fn):
+            kwargs: dict[str, Any] = {"dataset": dataset, "workspace": workspace}
+            try:
+                sig = inspect.signature(fn).parameters
+            except (TypeError, ValueError):
+                sig = {}
+            for key, value in {
+                "wait_for_completion": True,
+                "wait": True,
+                "refresh_type": "full",
+                "interval": int(poll_s),
+                "timeout": int(timeout_s),
+            }.items():
+                if key in sig:
+                    kwargs[key] = value
+            try:
+                fn(**kwargs)
+                triggered = True
+                notes.append(f"triggered with {sorted(kwargs)}")
+            except Exception as exc:
+                notes.append(f"trigger: {type(exc).__name__}: {exc}")
+        else:
+            notes.append("labs.refresh_semantic_model missing")
+
+    last_raw = ""
+    last_class = "unknown"
+    while time.time() - started < timeout_s:
+        row = _latest_refresh_row(labs, fabric, dataset, workspace)
+        last_raw = _status_text(row)
+        last_class = _classify_refresh_status(last_raw)
+        notes.append(f"poll={last_class}:{last_raw[:80]}")
+        if last_class == "failed":
+            raise RuntimeError(f"semantic model refresh failed: {last_raw}")
+        if last_class == "completed" or (last_class == "unknown" and _engine_ready(fabric, dataset, workspace)):
+            if last_class == "unknown" and not last_raw:
+                # History API unavailable: require a successful warm-up query.
+                if not _engine_ready(fabric, dataset, workspace):
+                    sleeper(poll_s)
+                    continue
+            sleeper(settle_s)
+            ready = _engine_ready(fabric, dataset, workspace)
+            return {
+                "triggered": triggered,
+                "status": last_class if last_class != "unknown" else "completed",
+                "raw_status": last_raw,
+                "engine_ready": ready,
+                "elapsed_s": round(time.time() - started, 1),
+                "notes": notes[-12:],
+            }
+        sleeper(poll_s)
+
+    raise RuntimeError(
+        f"semantic model refresh still {last_class} after {timeout_s}s ({last_raw}); notes={notes[-8:]}"
+    )
+
+
+def _set_attr(obj: Any, attr: str, value: Any) -> bool:
+    try:
+        current = getattr(obj, attr, None)
+        if current == value:
+            return False
+        if not isinstance(value, bool) and str(current) == str(value):
+            return False
+        setattr(obj, attr, value)
+        return True
+    except Exception:
+        return False
+
+
+def _is_key_name(name: str) -> bool:
+    token = name.lower()
+    return token in HIDE_EXACT or token.endswith("_id") or token.endswith("_key")
+
+
+def _set_summarize_none(col: Any) -> bool:
+    current = str(getattr(col, "SummarizeBy", "") or "")
+    if current.lower() == "none":
+        return False
+    sb = getattr(col, "SummarizeBy", None)
+    none_enum = None
+    if sb is not None:
+        none_enum = getattr(type(sb), "None", None)
+        if none_enum is None:
+            none_enum = getattr(type(sb), "none", None)
+    try:
+        col.SummarizeBy = none_enum if none_enum is not None else "None"
+        return True
+    except Exception:
+        return False
+
+
+def harden_model(tom: Any) -> dict[str, Any]:
+    """Hide FKs, SummarizeBy None on keys, format strings, descriptions. Metadata only."""
+    stats = {
+        "summarize_none": 0,
+        "hidden": 0,
+        "mdx_off": 0,
+        "format_string": 0,
+        "table_desc": 0,
+        "measure_desc": 0,
+        "errors": 0,
+    }
+    notes: list[str] = []
+    for tbl in tom.model.Tables:
+        t = str(tbl.Name)
+        logical = logical_table_name(t)
+        if not (getattr(tbl, "Description", None) or "").strip():
+            desc = TABLE_DESC.get(logical, f"Gold-layer table {logical} from lh_moneyball (Direct Lake on OneLake).")
+            if _set_attr(tbl, "Description", desc):
+                stats["table_desc"] += 1
+        for measure in getattr(tbl, "Measures", []) or []:
+            if not (getattr(measure, "Description", None) or "").strip():
+                desc = MEASURE_DESC.get(
+                    str(measure.Name),
+                    f"DAX measure ({getattr(measure, 'DisplayFolder', None) or 'Model'}).",
+                )
+                if _set_attr(measure, "Description", desc):
+                    stats["measure_desc"] += 1
+            fmt = None
+            for name, _expr, measure_fmt, _folder in ALL_MEASURES:
+                if name == measure.Name:
+                    fmt = measure_fmt
+                    break
+            if fmt and not (getattr(measure, "FormatString", None) or "").strip():
+                if _set_attr(measure, "FormatString", fmt):
+                    stats["format_string"] += 1
+        for col in getattr(tbl, "Columns", []) or []:
+            if str(getattr(col, "Type", "Data")) not in {"Data", "data"}:
+                continue
+            c = str(col.Name)
+            protected = logical in PROTECTED_TABLES or (logical, c) in PROTECTED_COLS or (t, c) in PROTECTED_COLS
+            dtype = str(getattr(col, "DataType", ""))
+            is_num = dtype in NUMERIC_TYPES or "int" in dtype.lower() or "double" in dtype.lower() or "decimal" in dtype.lower()
+            if is_num and _set_summarize_none(col):
+                stats["summarize_none"] += 1
+            hide = (not protected) and _is_key_name(c)
+            if hide and _set_attr(col, "IsHidden", True):
+                stats["hidden"] += 1
+            if not protected and (hide or getattr(col, "IsHidden", False) or is_num):
+                if _set_attr(col, "IsAvailableInMDX", False):
+                    stats["mdx_off"] += 1
+            if is_num and not (getattr(col, "FormatString", None) or "").strip():
+                plain = _is_key_name(c) or any(h in c.lower() for h in PLAIN_INT_HINTS)
+                fmt = "0" if (dtype in INT_TYPES and plain) or _is_key_name(c) else ("#,0" if dtype in INT_TYPES else "#,0.00")
+                if _set_attr(col, "FormatString", fmt):
+                    stats["format_string"] += 1
+            elif dtype in {"DateTime", "datetime", "date"} and not (getattr(col, "FormatString", None) or "").strip():
+                if _set_attr(col, "FormatString", "yyyy-mm-dd"):
+                    stats["format_string"] += 1
+    return {"hardening": stats, "hardening_notes": notes}
+
+
 def count_bpa_by_severity(bpa: Any) -> dict[str, int]:
     if bpa is None or not hasattr(bpa, "columns") or len(bpa) == 0:
         raise RuntimeError(
@@ -292,6 +807,19 @@ def count_bpa_by_severity(bpa: Any) -> dict[str, int]:
     }
 
 
+def run_bpa_counts(labs: Any, *, dataset: str, workspace: str) -> dict[str, int]:
+    sig = inspect.signature(labs.run_model_bpa).parameters
+    kwargs: dict[str, Any] = {"dataset": dataset, "workspace": workspace}
+    if "return_dataframe" in sig:
+        kwargs["return_dataframe"] = True
+    elif "return_results" in sig:
+        kwargs["return_results"] = True
+    bpa = labs.run_model_bpa(**kwargs)
+    if isinstance(bpa, tuple):
+        bpa = next((part for part in bpa if hasattr(part, "columns") and len(part) > 0), bpa[0] if bpa else None)
+    return count_bpa_by_severity(bpa)
+
+
 def vertipaq_total_bytes(vp: Any) -> int:
     frames = []
     if isinstance(vp, dict):
@@ -325,6 +853,167 @@ def vertipaq_total_bytes(vp: Any) -> int:
             "refusing to report 0 bytes."
         )
     return int(total)
+
+
+def _sum_size_frame(frame: Any) -> int | None:
+    if frame is None or not hasattr(frame, "columns") or len(frame) == 0:
+        return None
+    import pandas as pd
+
+    size_col = next(
+        (
+            c
+            for c in frame.columns
+            if "used_size" in str(c).lower()
+            or "total size" in str(c).lower()
+            or "data size" in str(c).lower()
+            or str(c).lower() in {"size", "bytes", "total_size"}
+            or "byte" in str(c).lower()
+        ),
+        None,
+    )
+    if size_col is None:
+        for col in reversed(list(frame.columns)):
+            nums = pd.to_numeric(frame[col], errors="coerce")
+            if nums.notna().any():
+                total = int(nums.fillna(0).sum())
+                return total if total > 0 else None
+        return None
+    total = int(pd.to_numeric(frame[size_col], errors="coerce").fillna(0).sum())
+    return total if total > 0 else None
+
+
+def _evaluate_dax(fabric: Any, dataset: str, workspace: str, dax: str) -> Any:
+    fn = getattr(fabric, "evaluate_dax", None)
+    if not callable(fn):
+        raise RuntimeError("evaluate_dax is not available")
+    try:
+        return fn(dataset=dataset, workspace=workspace, dax_string=dax)
+    except TypeError:
+        try:
+            return fn(dataset=dataset, dax_query=dax, workspace=workspace)
+        except TypeError:
+            return fn(dataset, dax, workspace)
+
+
+def measure_vertipaq_size(
+    labs: Any,
+    fabric: Any | None = None,
+    *,
+    dataset: str,
+    workspace: str,
+    retries: int = 4,
+    sleep: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Retry vertipaq_analyzer, then real alternative size queries. Never invent 0."""
+    sleeper = sleep or time.sleep
+    errors: list[str] = []
+    for attempt in range(1, retries + 1):
+        try:
+            vp = labs.vertipaq_analyzer(dataset=dataset, workspace=workspace)
+            size = vertipaq_total_bytes(vp)
+            return {
+                "vertipaq_total_size_bytes": int(size),
+                "vertipaq_method": "vertipaq_analyzer",
+                "vertipaq_error": None,
+                "vertipaq_attempts": attempt,
+            }
+        except Exception as exc:
+            errors.append(f"vertipaq_analyzer[{attempt}]: {type(exc).__name__}: {exc}")
+            sleeper(5 * attempt)
+
+    if fabric is not None:
+        warmup_queries = (
+            "EVALUATE { 1 }",
+            "EVALUATE ROW(\"n\", COUNTROWS(dim_player))",
+        )
+        for dax in warmup_queries:
+            try:
+                _evaluate_dax(fabric, dataset, workspace, dax)
+                break
+            except Exception as exc:
+                errors.append(f"warmup: {type(exc).__name__}: {exc}")
+        segment_queries = (
+            (
+                "evaluate_dax_INFO.STORAGETABLECOLUMNSEGMENTS",
+                "EVALUATE SELECTCOLUMNS(INFO.STORAGETABLECOLUMNSEGMENTS(),[TABLE_ID],[DIMENSION_NAME],[USED_SIZE])",
+            ),
+            (
+                "evaluate_dax_INFO.STORAGETABLES",
+                "EVALUATE SELECTCOLUMNS(INFO.STORAGETABLES(),[NAME],[USED_SIZE])",
+            ),
+        )
+        for method, dax in segment_queries:
+            try:
+                frame = _evaluate_dax(fabric, dataset, workspace, dax)
+                size = _sum_size_frame(frame)
+                if size:
+                    return {
+                        "vertipaq_total_size_bytes": int(size),
+                        "vertipaq_method": method,
+                        "vertipaq_error": None,
+                        "vertipaq_attempts": retries,
+                    }
+                errors.append(f"{method}: unusable size frame")
+            except Exception as exc:
+                errors.append(f"{method}: {type(exc).__name__}: {exc}")
+
+    list_fn = getattr(labs, "list_tables", None)
+    if callable(list_fn):
+        try:
+            try:
+                frame = list_fn(dataset=dataset, workspace=workspace, extended=True)
+            except TypeError:
+                frame = list_fn(dataset=dataset, workspace=workspace)
+            size = _sum_size_frame(frame)
+            if size:
+                return {
+                    "vertipaq_total_size_bytes": int(size),
+                    "vertipaq_method": "list_tables_extended",
+                    "vertipaq_error": None,
+                    "vertipaq_attempts": retries,
+                }
+            errors.append("list_tables_extended: unusable size frame")
+        except Exception as exc:
+            errors.append(f"list_tables_extended: {type(exc).__name__}: {exc}")
+
+    for obj in (labs, fabric):
+        if obj is None:
+            continue
+        for name in ("get_semantic_model_size", "get_model_size"):
+            fn = getattr(obj, name, None)
+            if not callable(fn):
+                continue
+            try:
+                raw = fn(dataset=dataset, workspace=workspace)
+            except TypeError:
+                try:
+                    raw = fn(dataset)
+                except Exception as exc:
+                    errors.append(f"{name}: {type(exc).__name__}: {exc}")
+                    continue
+            except Exception as exc:
+                errors.append(f"{name}: {type(exc).__name__}: {exc}")
+                continue
+            try:
+                size = int(raw)
+            except (TypeError, ValueError):
+                size_n = _sum_size_frame(raw)
+                size = int(size_n) if size_n else 0
+            if size > 0:
+                return {
+                    "vertipaq_total_size_bytes": int(size),
+                    "vertipaq_method": name,
+                    "vertipaq_error": None,
+                    "vertipaq_attempts": retries,
+                }
+
+    return {
+        "vertipaq_total_size_bytes": None,
+        "vertipaq_method": "failed",
+        "vertipaq_error": " | ".join(errors[-8:]),
+        "vertipaq_attempts": retries,
+    }
 
 
 def fallback_table_count(frame: Any) -> int:

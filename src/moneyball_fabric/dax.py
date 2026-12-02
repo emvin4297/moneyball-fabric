@@ -209,9 +209,13 @@ STAR_RELATIONSHIPS: list[tuple[str, str, str, str, bool]] = [
     ("fact_transfers_roi", "from_club_id", "dim_club", "club_id", False),
     ("fact_transfers_roi", "to_competition_id", "dim_league_tier", "competition_id", True),
     ("fact_player_similarity", "target_player_id", "dim_player", "player_id", True),
+    ("fact_player_similarity", "similar_player_id", "dim_player", "player_id", False),
     ("fact_player_career", "player_id", "dim_player", "player_id", True),
     ("fact_player_career", "season", "dim_season", "season", True),
+    ("fact_player_career", "club_id", "dim_club", "club_id", True),
+    ("fact_player_career", "competition_id", "dim_competition", "competition_id", True),
     ("fact_age_curve_point", "position", "dim_age_curve", "position", True),
+    ("fact_transfers_roi", "date_key", "dim_date", "date_key", True),
     ("dim_league_tier", "competition_id", "dim_competition", "competition_id", True),
 ]
 
