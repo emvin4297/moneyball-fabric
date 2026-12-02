@@ -5,6 +5,7 @@ from moneyball_fabric.config import SHOWCASE_REPORT_PAGES, THEME_REQUIRED_HEX
 from moneyball_fabric.dax import ALL_MEASURES, CORE_MEASURES, SPRINT_MEASURES
 from moneyball_fabric.report import (
     apply_dark_first_theme,
+    attach_theme_to_reportjson,
     build_showcase_report,
     dark_first_theme,
     load_dark_first_theme,
@@ -70,6 +71,125 @@ def test_apply_dark_first_theme_tries_file_path_then_json():
     )
     assert out["theme_applied"] is True
     assert calls and "theme_file_path" in calls[0]
+
+
+def test_attach_theme_to_reportjson_sets_custom_theme():
+    report = build_showcase_report()
+    theme, _ = load_dark_first_theme(REPO)
+    stamped = attach_theme_to_reportjson(report, theme)
+    cfg = json.loads(stamped["config"])
+    assert cfg["themeCollection"]["customTheme"]["name"] == "emil-dark-first-theme.json"
+    blob = json.dumps(stamped)
+    assert "RegisteredResources" in blob
+    assert "#112A46" in json.dumps(theme)
+
+
+def test_apply_dark_first_theme_without_apply_report_theme_uses_definition():
+    calls = []
+
+    class Report:
+        def get_report_definition(self, **kwargs):
+            calls.append(("get", kwargs))
+            return {
+                "definition": {
+                    "parts": [
+                        {
+                            "path": "report.json",
+                            "payload": "e30=",
+                            "payloadType": "InlineBase64",
+                        }
+                    ]
+                }
+            }
+
+        def update_report_definition(self, **kwargs):
+            calls.append(("update", kwargs))
+            return True
+
+    theme, path = load_dark_first_theme(REPO)
+    out = apply_dark_first_theme(
+        Report(),
+        report="Moneyball Fair Value Showcase",
+        workspace="ws",
+        theme=theme,
+        theme_path=path,
+        report_json=build_showcase_report(),
+        dataset="Moneyball Fair Value",
+    )
+    assert out["theme_applied"] is True
+    assert out["theme_method"] == "report_definition"
+    update_kwargs = next(kwargs for name, kwargs in calls if name == "update")
+    parts = update_kwargs["definition"]["parts"]
+    paths = {part["path"] for part in parts}
+    assert any("emil-dark-first-theme.json" in item for item in paths)
+
+
+def test_apply_dark_first_theme_uses_update_with_theme_json():
+    calls = []
+
+    class Report:
+        def update_report_from_reportjson(self, **kwargs):
+            calls.append(kwargs)
+            if "theme_json" not in kwargs:
+                raise TypeError("unexpected")
+            return True
+
+    theme, path = load_dark_first_theme(REPO)
+    out = apply_dark_first_theme(
+        Report(),
+        report="r",
+        workspace="ws",
+        theme=theme,
+        theme_path=path,
+        report_json=build_showcase_report(),
+        dataset="ds",
+    )
+    assert out["theme_applied"] is True
+    assert any("theme_json" in item for item in calls)
+
+
+def test_apply_dark_first_theme_recreates_when_create_accepts_theme_json():
+    calls = []
+
+    class Report:
+        def delete_report(self, **kwargs):
+            calls.append(("delete", kwargs))
+
+        def create_report_from_reportjson(self, **kwargs):
+            calls.append(("create", kwargs))
+            if "theme_json" not in kwargs:
+                raise TypeError("need theme")
+
+    theme, path = load_dark_first_theme(REPO)
+    out = apply_dark_first_theme(
+        Report(),
+        report="r",
+        workspace="ws",
+        theme=theme,
+        theme_path=path,
+        report_json=build_showcase_report(),
+        dataset="ds",
+    )
+    assert out["theme_applied"] is True
+    assert out["theme_method"] == "create_report_from_reportjson"
+    assert any(name == "create" and "theme_json" in kwargs for name, kwargs in calls)
+
+
+def test_apply_dark_first_theme_false_when_no_theme_apis():
+    class Report:
+        pass
+
+    theme, path = load_dark_first_theme(REPO)
+    out = apply_dark_first_theme(
+        Report(),
+        report="r",
+        workspace="ws",
+        theme=theme,
+        theme_path=path,
+    )
+    assert out["theme_applied"] is False
+    assert "apply_report_theme is not available" in out["theme_notes"]
+    assert any("not applied" in note.lower() for note in out["theme_notes"])
 
 
 def test_dax_measure_contract():

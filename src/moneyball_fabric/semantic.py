@@ -620,27 +620,323 @@ def add_entity_table(tom: Any, logical_name: str, *, schema_name: str = "dbo") -
         return f"error: {exc}"
 
 
-def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str = "dbo") -> str:
-    """Bind or rebind a Direct Lake entity partition so refresh can frame real columns."""
-    table_name = resolve_table_name(tom, logical_name) or logical_name
-    fn = getattr(tom, "add_entity_partition", None)
-    if not callable(fn):
-        return "error: tom.add_entity_partition is not available"
+def _iter_named_expressions(tom: Any) -> list[Any]:
+    exprs = getattr(getattr(tom, "model", None), "Expressions", None)
+    if exprs is None:
+        return []
     try:
-        fn(table_name=table_name, entity_name=logical_name, schema_name=schema_name)
-        return "bound"
+        return list(exprs)
     except TypeError:
         try:
-            fn(table_name, logical_name, schema_name)
-            return "bound"
-        except Exception as exc:
-            if "already" in str(exc).lower():
-                return "present"
-            return f"error: {exc}"
+            return [exprs[i] for i in range(len(exprs))]
+        except Exception:
+            return []
+
+
+def named_expression_names(tom: Any) -> list[str]:
+    names: list[str] = []
+    for expr in _iter_named_expressions(tom):
+        name = getattr(expr, "Name", None)
+        if name:
+            names.append(str(name))
+    return names
+
+
+def _get_named_expression(tom: Any, name: str) -> Any | None:
+    target = str(name or "").strip().lower()
+    for expr in _iter_named_expressions(tom):
+        if str(getattr(expr, "Name", "")).strip().lower() == target:
+            return expr
+    exprs = getattr(getattr(tom, "model", None), "Expressions", None)
+    if exprs is None:
+        return None
+    try:
+        return exprs[name]
+    except Exception:
+        return None
+
+
+def _partition_expression_source(partition: Any) -> Any | None:
+    source = getattr(partition, "Source", None)
+    if source is None:
+        return None
+    for attr in ("ExpressionSource", "expressionSource"):
+        value = getattr(source, attr, None)
+        if value is not None:
+            return value
+    return None
+
+
+def _expression_name_of(obj: Any) -> str | None:
+    if obj is None:
+        return None
+    if isinstance(obj, str):
+        token = obj.strip()
+        return token or None
+    name = getattr(obj, "Name", None)
+    if name:
+        return str(name)
+    token = str(obj).strip()
+    if token.startswith("<") or "object at 0x" in token.lower():
+        return None
+    return token or None
+
+
+def discover_direct_lake_expression_source(tom: Any) -> dict[str, Any]:
+    """Reuse the NamedExpression already-framed Direct Lake tables use.
+
+    Do not assume ``DatabaseQuery`` — Direct Lake on OneLake models often use a
+    different shared expression. Create a name only if a framed partition
+    references one that is truly missing from model.Expressions.
+    """
+    collection_names = named_expression_names(tom)
+    from_partitions: list[str] = []
+    sample_source = None
+    sample_partition = None
+    sample_schema = "dbo"
+    for table in getattr(getattr(tom, "model", None), "Tables", []) or []:
+        if not table_data_column_names(table):
+            continue
+        for part in getattr(table, "Partitions", []) or []:
+            src = getattr(part, "Source", None)
+            expr = _partition_expression_source(part)
+            if sample_partition is None and src is not None:
+                sample_partition = part
+                sample_source = expr
+                schema = getattr(src, "SchemaName", None)
+                if schema:
+                    sample_schema = str(schema)
+            name = _expression_name_of(expr)
+            if name:
+                from_partitions.append(name)
+    chosen = None
+    for name in from_partitions:
+        if name in collection_names:
+            chosen = name
+            break
+    if chosen is None and from_partitions:
+        chosen = from_partitions[0]
+    if chosen is None and collection_names:
+        chosen = collection_names[0]
+    expr_obj = sample_source
+    if chosen:
+        expr_obj = _get_named_expression(tom, chosen) or sample_source
+    return {
+        "expression_name": chosen,
+        "expression_names": collection_names,
+        "partition_expression_names": list(dict.fromkeys(from_partitions)),
+        "expression_object": expr_obj,
+        "sample_partition": sample_partition,
+        "schema_name": sample_schema,
+    }
+
+
+def ensure_named_expression(tom: Any, *, name: str | None, template: Any | None) -> Any | None:
+    """Add a NamedExpression only when a framed partition names one that is missing."""
+    if not name:
+        return template
+    existing = _get_named_expression(tom, name)
+    if existing is not None:
+        return existing
+    if template is None:
+        return None
+    exprs = getattr(getattr(tom, "model", None), "Expressions", None)
+    if exprs is not None and hasattr(exprs, "Add"):
+        try:
+            exprs.Add(template)
+            return template
+        except Exception:
+            pass
+    add_fn = getattr(tom, "add_expression", None)
+    if callable(add_fn):
+        expression = getattr(template, "Expression", None) or getattr(template, "Kind", None)
+        try:
+            add_fn(name=name, expression=getattr(template, "Expression", "") or "")
+        except TypeError:
+            try:
+                add_fn(name, getattr(template, "Expression", "") or "")
+            except Exception:
+                return template
+        except Exception:
+            return template
+        return _get_named_expression(tom, name) or template
+    if isinstance(exprs, list):
+        exprs.append(template)
+        return template
+    return template
+
+
+def _set_direct_lake_mode(part: Any, sample: Any | None = None) -> None:
+    if sample is not None:
+        mode = getattr(sample, "Mode", None)
+        if mode is not None:
+            try:
+                part.Mode = mode
+                return
+            except Exception:
+                pass
+    for value in ("DirectLake", "directLake"):
+        try:
+            part.Mode = value
+            return
+        except Exception:
+            continue
+    try:
+        from Microsoft.AnalysisServices.Tabular import ModeType  # type: ignore
+
+        part.Mode = ModeType.DirectLake
+    except Exception:
+        pass
+
+
+def _is_entity_source(source: Any) -> bool:
+    if source is None:
+        return False
+    cls = type(source).__name__.lower()
+    if "entity" in cls:
+        return True
+    return bool(getattr(source, "EntityName", None))
+
+
+def _retarget_entity_source(source: Any, entity_name: str, schema_name: str, expr_obj: Any | None) -> None:
+    if hasattr(source, "EntityName"):
+        source.EntityName = entity_name
+    if hasattr(source, "SchemaName"):
+        source.SchemaName = schema_name
+    if expr_obj is not None and hasattr(source, "ExpressionSource"):
+        source.ExpressionSource = expr_obj
+    if hasattr(source, "Name"):
+        try:
+            source.Name = entity_name
+        except Exception:
+            pass
+
+
+def _clone_entity_source(sample_source: Any, entity_name: str, schema_name: str, expr_obj: Any | None) -> Any:
+    if hasattr(sample_source, "Clone"):
+        try:
+            cloned = sample_source.Clone()
+            _retarget_entity_source(cloned, entity_name, schema_name, expr_obj)
+            return cloned
+        except Exception:
+            pass
+    try:
+        cloned = type(sample_source)()
+        _retarget_entity_source(
+            cloned,
+            entity_name,
+            schema_name,
+            expr_obj or getattr(sample_source, "ExpressionSource", None),
+        )
+        return cloned
+    except Exception:
+        _retarget_entity_source(sample_source, entity_name, schema_name, expr_obj)
+        return sample_source
+
+
+def _bind_entity_partition_tom(
+    table: Any,
+    *,
+    entity_name: str,
+    schema_name: str,
+    expr_obj: Any | None,
+    sample_partition: Any | None,
+) -> str:
+    parts = list(getattr(table, "Partitions", []) or [])
+    sample_source = getattr(sample_partition, "Source", None) if sample_partition is not None else None
+    if parts:
+        part = parts[0]
+        src = getattr(part, "Source", None)
+        if _is_entity_source(src):
+            _retarget_entity_source(src, entity_name, schema_name, expr_obj)
+            _set_direct_lake_mode(part, sample_partition)
+            return "updated"
+        if sample_source is not None:
+            part.Source = _clone_entity_source(sample_source, entity_name, schema_name, expr_obj)
+            _set_direct_lake_mode(part, sample_partition)
+            return "updated"
+    if sample_partition is not None and hasattr(sample_partition, "Clone"):
+        clone = sample_partition.Clone()
+        clone.Name = entity_name
+        src = getattr(clone, "Source", None)
+        if src is not None:
+            _retarget_entity_source(src, entity_name, schema_name, expr_obj)
+        _set_direct_lake_mode(clone, sample_partition)
+        table.Partitions.Add(clone)
+        return "cloned"
+    if sample_source is not None:
+        try:
+            part = type(sample_partition)() if sample_partition is not None else None
+        except Exception:
+            part = None
+        if part is None:
+            raise RuntimeError("cannot construct Direct Lake partition")
+        part.Name = entity_name
+        part.Source = _clone_entity_source(sample_source, entity_name, schema_name, expr_obj)
+        _set_direct_lake_mode(part, sample_partition)
+        table.Partitions.Add(part)
+        return "added"
+    raise RuntimeError("no sample Direct Lake partition to copy")
+
+
+def bind_entity_partition(tom: Any, logical_name: str, *, schema_name: str | None = None) -> str:
+    """Bind or rebind a Direct Lake entity partition using the live expression source."""
+    table_name = resolve_table_name(tom, logical_name) or logical_name
+    table = next((t for t in tom.model.Tables if t.Name == table_name), None)
+    if table is None:
+        return f"error: table {logical_name} not in model"
+    discovered = discover_direct_lake_expression_source(tom)
+    expr_name = discovered.get("expression_name")
+    expr_obj = ensure_named_expression(
+        tom, name=expr_name, template=discovered.get("expression_object")
+    )
+    schema = schema_name or discovered.get("schema_name") or "dbo"
+    notes: list[str] = []
+    fn = getattr(tom, "add_entity_partition", None)
+    if callable(fn):
+        base: dict[str, Any] = {
+            "table_name": table_name,
+            "entity_name": logical_name,
+            "schema_name": schema,
+        }
+        attempts: list[dict[str, Any]] = []
+        if expr_name:
+            attempts.append({**base, "expression_source": expr_name})
+            attempts.append({**base, "expression_source_name": expr_name})
+        attempts.append(base)
+        for kwargs in attempts:
+            try:
+                fn(**kwargs)
+                return "bound"
+            except TypeError as exc:
+                notes.append(f"signature {sorted(kwargs)}: {exc}")
+                try:
+                    fn(table_name, logical_name, schema)
+                    return "bound"
+                except TypeError as exc2:
+                    notes.append(f"positional: {exc2}")
+                except Exception as exc2:
+                    if "already" in str(exc2).lower():
+                        return "present"
+                    notes.append(str(exc2))
+            except Exception as exc:
+                if "already" in str(exc).lower():
+                    return "present"
+                notes.append(str(exc))
+                if "does not exist" in str(exc).lower():
+                    break
+    try:
+        status = _bind_entity_partition_tom(
+            table,
+            entity_name=logical_name,
+            schema_name=schema,
+            expr_obj=expr_obj,
+            sample_partition=discovered.get("sample_partition"),
+        )
+        return status
     except Exception as exc:
-        if "already" in str(exc).lower():
-            return "present"
-        return f"error: {exc}"
+        detail = "; ".join(notes + [str(exc)])
+        return f"error: {detail}"
 
 
 def tom_column_is_rownumber(col: Any) -> bool:
@@ -818,9 +1114,11 @@ def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[s
     """Rebind entity partitions that still only expose RowNumber after a failed refresh."""
     from moneyball_fabric.lakehouse import delta_column_types, table_exists
 
+    discovered = discover_direct_lake_expression_source(tom)
     rebound: list[str] = []
     still_unframed: list[str] = []
     already_framed: list[str] = []
+    bind_status: dict[str, str] = {}
     for table in tom.model.Tables:
         logical = logical_table_name(table.Name)
         data_cols = {name for name in table_data_column_names(table) if name.lower() != "rownumber"}
@@ -837,6 +1135,7 @@ def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[s
             still_unframed.append(logical)
             continue
         status = bind_entity_partition(tom, logical)
+        bind_status[logical] = status
         if status.startswith("error"):
             still_unframed.append(f"{logical}: {status}")
         else:
@@ -845,6 +1144,10 @@ def reframe_unframed_entity_tables(tom: Any, spark: Any | None = None) -> dict[s
         "rebound_partitions": rebound,
         "still_unframed": still_unframed,
         "already_framed": already_framed,
+        "bind_status": bind_status,
+        "expression_name": discovered.get("expression_name"),
+        "expression_names": discovered.get("expression_names"),
+        "partition_expression_names": discovered.get("partition_expression_names"),
     }
 
 

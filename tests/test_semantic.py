@@ -9,7 +9,9 @@ from moneyball_fabric.semantic import (
     REQUIRED_DIRECT_LAKE_TABLES,
     add_entity_table,
     apply_relationships,
+    bind_entity_partition,
     count_bpa_by_severity,
+    discover_direct_lake_expression_source,
     fallback_table_count,
     harden_model,
     iter_report_field_refs,
@@ -134,6 +136,87 @@ class _Tom:
             raise ValueError(f"Item '{calculation_item_name}' already exists in the collection.")
         items.append(_CalcItem(calculation_item_name, expression))
         self.added_calc_items.append(calculation_item_name)
+
+
+class _Expr:
+    def __init__(self, name, expression="let Source = Lakehouse.Contents() in Source"):
+        self.Name = name
+        self.Expression = expression
+
+
+class _ExprCollection(list):
+    def Add(self, expr):
+        self.append(expr)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list.__getitem__(self, key)
+        for expr in self:
+            if expr.Name == key:
+                return expr
+        raise ValueError(
+            f"An object with name '{key}' does not exist in the collection (Parameter 'name')"
+        )
+
+
+class _EntitySource:
+    def __init__(self, entity, expr, schema="dbo"):
+        self.EntityName = entity
+        self.ExpressionSource = expr
+        self.SchemaName = schema
+        self.Name = entity
+
+    def Clone(self):
+        return _EntitySource(self.EntityName, self.ExpressionSource, self.SchemaName)
+
+
+class _Partition:
+    def __init__(self, name, source, mode="DirectLake"):
+        self.Name = name
+        self.Source = source
+        self.Mode = mode
+
+    def Clone(self):
+        src = self.Source.Clone() if hasattr(self.Source, "Clone") else self.Source
+        return _Partition(self.Name, src, self.Mode)
+
+
+class _PartitionCollection(list):
+    def Add(self, part):
+        self.append(part)
+
+
+class _TomMissingDatabaseQuery(_Tom):
+    def add_entity_partition(
+        self,
+        table_name,
+        entity_name,
+        schema_name="dbo",
+        expression_source="DatabaseQuery",
+        **kwargs,
+    ):
+        source = kwargs.get("expression_source", expression_source)
+        exprs = getattr(self.model, "Expressions", None) or []
+        names = [getattr(expr, "Name", None) for expr in exprs]
+        if source not in names:
+            raise ValueError(
+                f"An object with name '{source}' does not exist in the collection (Parameter 'name')"
+            )
+        self.added_partitions.append(
+            {
+                "table_name": table_name,
+                "entity_name": entity_name,
+                "schema_name": schema_name,
+                "expression_source": source,
+            }
+        )
+
+
+class _TomLabsDefaultDatabaseQuery(_Tom):
+    def add_entity_partition(self, table_name, entity_name, schema_name="dbo"):
+        raise ValueError(
+            "An object with name 'DatabaseQuery' does not exist in the collection (Parameter 'name')"
+        )
 
 
 def test_upsert_measures_updates_wherever_they_live():
@@ -558,3 +641,58 @@ def test_reframe_rebinds_rownumber_only_tables_when_delta_has_columns():
     out = reframe_unframed_entity_tables(tom, spark)
     assert out["rebound_partitions"] == ["fact_player_similarity"]
     assert tom.added_partitions
+
+
+def _framed_and_unframed(expr_name="DirectLakeOneLake"):
+    expr = _Expr(expr_name)
+    framed = _Table("fact_player_fair_value", columns=("player_id", "fair_value_eur"))
+    framed.Partitions = _PartitionCollection(
+        [_Partition("fact_player_fair_value", _EntitySource("fact_player_fair_value", expr))]
+    )
+    unframed = _Table("fact_player_similarity")
+    unframed.Columns = [_Column("RowNumber", unframed, col_type="RowNumber", source_column="")]
+    unframed.Partitions = _PartitionCollection()
+    return expr, framed, unframed
+
+
+def test_discover_direct_lake_expression_source_uses_framed_partition_not_databasequery():
+    expr, framed, unframed = _framed_and_unframed("LakehouseOneLake")
+    tom = _Tom([framed, unframed])
+    tom.model.Expressions = _ExprCollection([expr])
+    discovered = discover_direct_lake_expression_source(tom)
+    assert discovered["expression_name"] == "LakehouseOneLake"
+    assert "DatabaseQuery" not in discovered["expression_names"]
+    assert discovered["expression_object"] is expr
+
+
+def test_reframe_reuses_live_expression_source_when_databasequery_missing():
+    expr, framed, unframed = _framed_and_unframed("DirectLakeOneLake")
+    tom = _TomMissingDatabaseQuery([framed, unframed])
+    tom.model.Expressions = _ExprCollection([expr])
+    spark = _DeltaSpark(
+        {"fact_player_similarity": pd.DataFrame({"target_player_id": [1], "similar_player_id": [2]})}
+    )
+    out = reframe_unframed_entity_tables(tom, spark)
+    assert out["rebound_partitions"] == ["fact_player_similarity"]
+    assert out["expression_name"] == "DirectLakeOneLake"
+    assert tom.added_partitions
+    assert tom.added_partitions[0]["expression_source"] == "DirectLakeOneLake"
+    assert bind_entity_partition(tom, "fact_player_similarity") in {"bound", "updated", "cloned", "added", "present"}
+
+
+def test_reframe_clones_framed_partition_when_labs_requires_missing_databasequery():
+    expr, framed, unframed = _framed_and_unframed("Lakehouse")
+    gold = _Table("gold_model_health")
+    gold.Columns = [_Column("RowNumber-0", gold, col_type="RowNumber", source_column="")]
+    gold.Partitions = _PartitionCollection()
+    tom = _TomLabsDefaultDatabaseQuery([framed, gold])
+    tom.model.Expressions = _ExprCollection([expr])
+    spark = _DeltaSpark({"gold_model_health": pd.DataFrame({"status": ["ok"]})})
+    out = reframe_unframed_entity_tables(tom, spark)
+    assert out["rebound_partitions"] == ["gold_model_health"]
+    assert out["still_unframed"] == []
+    assert gold.Partitions
+    rebound = gold.Partitions[0]
+    assert rebound.Source.EntityName == "gold_model_health"
+    assert rebound.Source.ExpressionSource is expr
+    assert rebound.Mode == "DirectLake"

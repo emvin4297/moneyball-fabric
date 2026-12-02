@@ -1536,7 +1536,12 @@ import pandas as pd
 from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
 from moneyball_fabric.lakehouse import write_delta_table
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
-from moneyball_fabric.report import apply_dark_first_theme, build_showcase_report, load_dark_first_theme
+from moneyball_fabric.report import (
+    apply_dark_first_theme,
+    attach_theme_to_reportjson,
+    build_showcase_report,
+    load_dark_first_theme,
+)
 from moneyball_fabric.runtime import get_spark, is_fabric
 from moneyball_fabric.semantic import (
     REQUIRED_DIRECT_LAKE_TABLES,
@@ -1642,6 +1647,12 @@ if is_fabric() or spark is not None:
             tom_summary["delta_reconcile"] = reconcile
             print("DELTA RECONCILE", reconcile)
 
+        reframe = {"rebound_partitions": []}
+        with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
+            reframe = reframe_unframed_entity_tables(tom, spark)
+            tom_summary["reframe_before_refresh"] = reframe
+            print("REFRAME BEFORE REFRESH", reframe)
+
         # Frame Direct Lake entity partitions so FK columns exist before relationships.
         try:
             tom_summary["refresh"] = wait_for_model_refresh(
@@ -1652,7 +1663,6 @@ if is_fabric() or spark is not None:
             tom_summary["refresh"] = f"error: {type(exc).__name__}: {exc}"
             print("REFRESH WAIT ERROR", tom_summary["refresh"])
 
-        reframe = {"rebound_partitions": []}
         with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
             reframe = reframe_unframed_entity_tables(tom, spark)
             tom_summary["reframe"] = reframe
@@ -1754,6 +1764,7 @@ if is_fabric() or spark is not None:
             print("REPORT MISSING REFS", missing_refs[:20])
         report_pages = len(report_json["sections"])
         theme_json, theme_path = load_dark_first_theme(REPO_ROOT)
+        report_json = attach_theme_to_reportjson(report_json, theme_json)
         existing = fabric.list_reports(workspace=WORKSPACE)["Name"].tolist()
         if SHOWCASE_REPORT in existing and hasattr(sl_report, "update_report_from_reportjson"):
             try:
@@ -1781,6 +1792,10 @@ if is_fabric() or spark is not None:
             workspace=WORKSPACE,
             theme=theme_json,
             theme_path=theme_path,
+            report_json=report_json,
+            dataset=DATASET,
+            fabric=fabric,
+            labs=labs,
         )
         theme_applied = bool(theme_result.get("theme_applied"))
         tom_summary["theme"] = theme_result

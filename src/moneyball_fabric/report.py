@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import inspect
 import json
 import uuid
 from pathlib import Path
@@ -441,6 +443,394 @@ def load_dark_first_theme(repo_root: Path | str | None = None) -> tuple[dict[str
     return dark_first_theme(), None
 
 
+CUSTOM_THEME_FILE = "emil-dark-first-theme.json"
+THEME_DEFINITION_PATHS: tuple[str, ...] = (
+    f"StaticResources/RegisteredResources/{CUSTOM_THEME_FILE}",
+    "StaticResources/SharedResources/BaseThemes/Theme.json",
+    "StaticResources/SharedResources/BaseThemes/emil-dark-first-theme.json",
+)
+
+
+def attach_theme_to_reportjson(report_json: dict[str, Any], theme: dict[str, Any]) -> dict[str, Any]:
+    """Stamp Dark-First onto report.json so definition updates keep the custom theme."""
+    payload = json.loads(json.dumps(report_json))
+    theme_name = str(theme.get("name") or "Emil Dark First")
+    try:
+        cfg = json.loads(payload.get("config") or "{}")
+    except json.JSONDecodeError:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    existing = cfg.get("themeCollection") if isinstance(cfg.get("themeCollection"), dict) else {}
+    base = existing.get("baseTheme") if isinstance(existing.get("baseTheme"), dict) else {
+        "name": "CY24SU06",
+        "version": "5.55",
+        "type": 2,
+    }
+    cfg["themeCollection"] = {
+        "baseTheme": base,
+        "customTheme": {"name": CUSTOM_THEME_FILE, "version": "5.55", "type": 2},
+        "customThemeName": theme_name,
+    }
+    payload["config"] = json.dumps(cfg)
+    packages = list(payload.get("resourcePackages") or [])
+    has_registered = False
+    for package in packages:
+        resource = package.get("resourcePackage") if isinstance(package, dict) else None
+        if not isinstance(resource, dict):
+            continue
+        if str(resource.get("name") or "") != "RegisteredResources":
+            continue
+        has_registered = True
+        items = list(resource.get("items") or [])
+        if not any(str(item.get("name") or "") == CUSTOM_THEME_FILE for item in items):
+            items.append(
+                {
+                    "name": CUSTOM_THEME_FILE,
+                    "path": f"RegisteredResources/{CUSTOM_THEME_FILE}",
+                    "type": 201,
+                }
+            )
+            resource["items"] = items
+        break
+    if not has_registered:
+        packages.append(
+            {
+                "resourcePackage": {
+                    "disabled": False,
+                    "items": [
+                        {
+                            "name": CUSTOM_THEME_FILE,
+                            "path": f"RegisteredResources/{CUSTOM_THEME_FILE}",
+                            "type": 201,
+                        }
+                    ],
+                    "name": "RegisteredResources",
+                    "type": 1,
+                }
+            }
+        )
+    payload["resourcePackages"] = packages
+    return payload
+
+
+def _theme_success(notes: list[str], theme: dict[str, Any], theme_path: Path | None, method: str) -> dict[str, Any]:
+    notes.append(method)
+    return {
+        "theme_applied": True,
+        "theme_name": theme.get("name"),
+        "theme_path": str(theme_path) if theme_path else None,
+        "theme_notes": notes,
+        "theme_method": method,
+    }
+
+
+def _call_theme_fn(fn: Any, attempts: list[dict[str, Any]], notes: list[str], label: str) -> bool:
+    for kwargs in attempts:
+        try:
+            fn(**kwargs)
+            notes.append(f"{label} applied with {sorted(kwargs)}")
+            return True
+        except TypeError as exc:
+            notes.append(f"{label} signature {sorted(kwargs)}: {exc}")
+        except Exception as exc:
+            notes.append(f"{label} {type(exc).__name__}: {exc}")
+    return False
+
+
+def _theme_kw_attempts(
+    *,
+    report: str,
+    workspace: str,
+    theme: dict[str, Any],
+    theme_path: Path | None,
+    report_json: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    attempts: list[dict[str, Any]] = []
+    base = {"report": report, "workspace": workspace}
+    if extra:
+        base = {**base, **extra}
+    if theme_path is not None:
+        path = str(theme_path)
+        attempts.append({**base, "theme_file_path": path})
+        attempts.append({**base, "file_path": path})
+        attempts.append({**base, "theme_path": path})
+        attempts.append({**base, "path": path})
+    attempts.append({**base, "theme_json": theme})
+    attempts.append({**base, "theme": theme})
+    if report_json is not None:
+        attempts.append({**base, "report_json": report_json, "theme_json": theme})
+        attempts.append({**base, "report_json": report_json, "theme": theme})
+    return attempts
+
+
+def _iter_theme_callables(*modules: Any) -> list[tuple[str, Any]]:
+    found: list[tuple[str, Any]] = []
+    seen: set[int] = set()
+    for mod in modules:
+        if mod is None:
+            continue
+        for name in dir(mod):
+            lname = name.lower()
+            if "theme" not in lname:
+                continue
+            if not any(tok in lname for tok in ("apply", "set", "update", "upload", "put", "patch", "import")):
+                continue
+            obj = getattr(mod, name, None)
+            if not callable(obj) or id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            found.append((f"{getattr(mod, '__name__', type(mod).__name__)}.{name}", obj))
+        wrapper_cls = getattr(mod, "ReportWrapper", None)
+        if wrapper_cls is None or not inspect.isclass(wrapper_cls):
+            continue
+        for name in dir(wrapper_cls):
+            lname = name.lower()
+            if "theme" not in lname or name.startswith("_"):
+                continue
+            if not any(tok in lname for tok in ("apply", "set", "update", "upload", "put", "patch", "import")):
+                continue
+            obj = getattr(wrapper_cls, name, None)
+            if not callable(obj) or id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            found.append((f"ReportWrapper.{name}", obj))
+    return found
+
+
+def _b64_json(payload: dict[str, Any] | str) -> str:
+    raw = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    return base64.b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _decode_part_payload(payload: Any) -> str:
+    if payload is None:
+        return ""
+    if isinstance(payload, bytes):
+        return payload.decode("utf-8", errors="replace")
+    text = str(payload)
+    try:
+        return base64.b64decode(text).decode("utf-8")
+    except Exception:
+        return text
+
+
+def _definition_parts(defn: Any) -> list[dict[str, Any]] | None:
+    if defn is None:
+        return None
+    if isinstance(defn, dict):
+        inner = defn.get("definition") if isinstance(defn.get("definition"), dict) else defn
+        parts = inner.get("parts") if isinstance(inner, dict) else None
+        if isinstance(parts, list):
+            return [dict(part) for part in parts if isinstance(part, dict)]
+        return None
+    if hasattr(defn, "iterrows"):
+        rows: list[dict[str, Any]] = []
+        for _, row in defn.iterrows():
+            data = dict(row)
+            path = data.get("path") or data.get("Path")
+            payload = data.get("payload") or data.get("Payload")
+            if path:
+                rows.append(
+                    {
+                        "path": str(path),
+                        "payload": payload,
+                        "payloadType": data.get("payloadType") or data.get("PayloadType") or "InlineBase64",
+                    }
+                )
+        return rows
+    return None
+
+
+def _upsert_theme_parts(
+    parts: list[dict[str, Any]],
+    theme: dict[str, Any],
+    report_json: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    stamped = attach_theme_to_reportjson(report_json, theme) if report_json is not None else None
+    encoded_theme = _b64_json(theme)
+    by_path = {str(part.get("path") or ""): dict(part) for part in parts}
+    for path in THEME_DEFINITION_PATHS:
+        by_path[path] = {
+            "path": path,
+            "payload": encoded_theme,
+            "payloadType": "InlineBase64",
+        }
+    if stamped is not None:
+        encoded_report = _b64_json(stamped)
+        for key in ("report.json", "definition/report.json"):
+            if key in by_path or key == "report.json":
+                by_path[key] = {
+                    "path": key if key in by_path else "report.json",
+                    "payload": encoded_report,
+                    "payloadType": "InlineBase64",
+                }
+                break
+        if "report.json" not in by_path:
+            by_path["report.json"] = {
+                "path": "report.json",
+                "payload": encoded_report,
+                "payloadType": "InlineBase64",
+            }
+    else:
+        for key, part in list(by_path.items()):
+            if str(part.get("path") or "").endswith("report.json"):
+                try:
+                    current = json.loads(_decode_part_payload(part.get("payload")))
+                except Exception:
+                    continue
+                if isinstance(current, dict):
+                    stamped_part = attach_theme_to_reportjson(current, theme)
+                    by_path[key] = {
+                        "path": part.get("path"),
+                        "payload": _b64_json(stamped_part),
+                        "payloadType": "InlineBase64",
+                    }
+    return list(by_path.values())
+
+
+def _try_update_definition(
+    fn: Any,
+    *,
+    report: str,
+    workspace: str,
+    parts: list[dict[str, Any]],
+    notes: list[str],
+    label: str,
+) -> bool:
+    definition = {"parts": parts}
+    attempts = [
+        {"report": report, "workspace": workspace, "definition": definition},
+        {"item": report, "workspace": workspace, "definition": definition, "type": "Report"},
+        {"name": report, "workspace": workspace, "definition": definition, "type": "Report"},
+        {"report": report, "workspace": workspace, "parts": parts},
+        {
+            "report": report,
+            "workspace": workspace,
+            "definition": definition,
+            "update_metadata": True,
+        },
+    ]
+    return _call_theme_fn(fn, attempts, notes, label)
+
+
+def _try_get_definition(fn: Any, report: str, workspace: str, notes: list[str], label: str) -> Any:
+    attempts = [
+        {"report": report, "workspace": workspace},
+        {"item": report, "workspace": workspace, "type": "Report"},
+        {"name": report, "workspace": workspace, "type": "Report"},
+        {"report": report, "workspace": workspace, "type": "Report"},
+    ]
+    for kwargs in attempts:
+        try:
+            return fn(**kwargs)
+        except TypeError as exc:
+            notes.append(f"{label} get signature {sorted(kwargs)}: {exc}")
+        except Exception as exc:
+            notes.append(f"{label} get {type(exc).__name__}: {exc}")
+            return None
+    return None
+
+
+def _patch_report_definition_theme(
+    modules: list[Any],
+    *,
+    report: str,
+    workspace: str,
+    theme: dict[str, Any],
+    report_json: dict[str, Any] | None,
+    notes: list[str],
+) -> bool:
+    getters: list[tuple[str, Any]] = []
+    setters: list[tuple[str, Any]] = []
+    for mod in modules:
+        if mod is None:
+            continue
+        prefix = getattr(mod, "__name__", type(mod).__name__)
+        for name in dir(mod):
+            obj = getattr(mod, name, None)
+            if not callable(obj):
+                continue
+            lname = name.lower()
+            if "definition" not in lname:
+                continue
+            if lname.startswith("get") or lname.startswith("list") or "download" in lname:
+                getters.append((f"{prefix}.{name}", obj))
+            if lname.startswith("update") or lname.startswith("set") or "upload" in lname:
+                setters.append((f"{prefix}.{name}", obj))
+    parts: list[dict[str, Any]] | None = None
+    for label, fn in getters:
+        defn = _try_get_definition(fn, report, workspace, notes, label)
+        parts = _definition_parts(defn)
+        if parts:
+            notes.append(f"{label} returned {len(parts)} parts")
+            break
+    if parts is None:
+        if report_json is None:
+            notes.append("definition parts unavailable")
+            return False
+        parts = [{"path": "report.json", "payload": _b64_json(report_json), "payloadType": "InlineBase64"}]
+    updated = _upsert_theme_parts(parts, theme, report_json)
+    for label, fn in setters:
+        if _try_update_definition(
+            fn, report=report, workspace=workspace, parts=updated, notes=notes, label=label
+        ):
+            return True
+    return False
+
+
+def _recreate_report_with_theme(
+    sl_report: Any,
+    labs: Any | None,
+    fabric: Any | None,
+    *,
+    report: str,
+    dataset: str,
+    workspace: str,
+    report_json: dict[str, Any],
+    theme: dict[str, Any],
+    notes: list[str],
+) -> bool:
+    stamped = attach_theme_to_reportjson(report_json, theme)
+    deleted = False
+    for mod, name in (
+        (sl_report, "delete_report"),
+        (labs, "delete_report"),
+        (fabric, "delete_item"),
+        (fabric, "delete_report"),
+    ):
+        fn = getattr(mod, name, None) if mod is not None else None
+        if not callable(fn):
+            continue
+        attempts = [
+            {"report": report, "workspace": workspace},
+            {"item": report, "workspace": workspace, "type": "Report"},
+            {"name": report, "workspace": workspace},
+        ]
+        if _call_theme_fn(fn, attempts, notes, f"{name}"):
+            deleted = True
+            break
+    create = getattr(sl_report, "create_report_from_reportjson", None)
+    if not callable(create):
+        notes.append("create_report_from_reportjson is not available")
+        return False
+    attempts = [
+        {
+            "report": report,
+            "dataset": dataset,
+            "report_json": stamped,
+            "theme_json": theme,
+            "workspace": workspace,
+        }
+    ]
+    if _call_theme_fn(create, attempts, notes, "create_report_from_reportjson"):
+        return True
+    if deleted:
+        notes.append("report deleted but recreate failed")
+    return False
+
+
 def apply_dark_first_theme(
     sl_report: Any,
     *,
@@ -448,39 +838,120 @@ def apply_dark_first_theme(
     workspace: str,
     theme: dict[str, Any],
     theme_path: Path | None = None,
+    report_json: dict[str, Any] | None = None,
+    dataset: str | None = None,
+    fabric: Any | None = None,
+    labs: Any | None = None,
 ) -> dict[str, Any]:
-    """Re-apply Dark-First after reportjson updates, which can reset the theme."""
+    """Apply Dark-First through whichever report APIs this Fabric runtime exposes.
+
+    ``sempy_labs.report.apply_report_theme`` is missing on some trial runtimes, and
+    ``update_report_from_reportjson`` resets the theme. Success is only reported when
+    a real apply/create/definition call succeeded.
+    """
     notes: list[str] = []
-    fn = getattr(sl_report, "apply_report_theme", None)
-    if not callable(fn):
+    if not isinstance(theme, dict) or not theme:
         return {
             "theme_applied": False,
-            "theme_name": theme.get("name"),
+            "theme_name": None,
             "theme_path": str(theme_path) if theme_path else None,
-            "theme_notes": ["apply_report_theme is not available"],
+            "theme_notes": ["theme payload is empty"],
         }
-    attempts: list[dict[str, Any]] = []
-    if theme_path is not None:
-        attempts.append(
-            {"report": report, "workspace": workspace, "theme_file_path": str(theme_path)}
-        )
-        attempts.append({"report": report, "workspace": workspace, "file_path": str(theme_path)})
-    attempts.append({"report": report, "workspace": workspace, "theme_json": theme})
-    attempts.append({"report": report, "theme_json": theme, "workspace": workspace})
-    for kwargs in attempts:
-        try:
-            fn(**kwargs)
-            notes.append(f"applied with {sorted(kwargs)}")
-            return {
-                "theme_applied": True,
-                "theme_name": theme.get("name"),
-                "theme_path": str(theme_path) if theme_path else None,
-                "theme_notes": notes,
-            }
-        except TypeError as exc:
-            notes.append(f"signature {sorted(kwargs)}: {exc}")
-        except Exception as exc:
-            notes.append(f"{type(exc).__name__}: {exc}")
+    stamped = attach_theme_to_reportjson(report_json, theme) if report_json is not None else None
+    modules = [sl_report, labs, fabric]
+    attempts = _theme_kw_attempts(
+        report=report,
+        workspace=workspace,
+        theme=theme,
+        theme_path=theme_path,
+        report_json=stamped,
+    )
+
+    apply_fn = getattr(sl_report, "apply_report_theme", None)
+    if callable(apply_fn):
+        if _call_theme_fn(apply_fn, attempts, notes, "apply_report_theme"):
+            return _theme_success(notes, theme, theme_path, "apply_report_theme")
+    else:
+        notes.append("apply_report_theme is not available")
+
+    wrapper_cls = getattr(sl_report, "ReportWrapper", None)
+    wrapper = None
+    if inspect.isclass(wrapper_cls):
+        for kwargs in (
+            {"report": report, "workspace": workspace},
+            {"dataset": report, "workspace": workspace},
+        ):
+            try:
+                wrapper = wrapper_cls(**kwargs)
+                notes.append(f"ReportWrapper opened with {sorted(kwargs)}")
+                break
+            except TypeError as exc:
+                notes.append(f"ReportWrapper signature {sorted(kwargs)}: {exc}")
+            except Exception as exc:
+                notes.append(f"ReportWrapper {type(exc).__name__}: {exc}")
+                break
+    if wrapper is not None:
+        modules.append(wrapper)
+
+    for label, fn in _iter_theme_callables(*modules, wrapper):
+        if label.endswith("apply_report_theme") or fn is apply_fn:
+            continue
+        if _call_theme_fn(fn, attempts, notes, label):
+            return _theme_success(notes, theme, theme_path, label)
+
+    update_fn = getattr(sl_report, "update_report_from_reportjson", None)
+    if callable(update_fn) and stamped is not None:
+        update_attempts = [
+            {
+                "report": report,
+                "report_json": stamped,
+                "workspace": workspace,
+                "theme_json": theme,
+            },
+            {
+                "report": report,
+                "report_json": stamped,
+                "workspace": workspace,
+                "theme": theme,
+            },
+            {
+                "report": report,
+                "report_json": stamped,
+                "workspace": workspace,
+            },
+        ]
+        if _call_theme_fn(update_fn, update_attempts, notes, "update_report_from_reportjson"):
+            # Updating report.json alone is known to reset a custom theme unless
+            # theme_json was accepted. Only treat the theme_json signatures as success.
+            if any("theme_json" in note or "'theme'" in note for note in notes[-1:]):
+                return _theme_success(notes, theme, theme_path, "update_report_from_reportjson")
+            notes.append("update_report_from_reportjson without theme_json does not count as applied")
+
+    if _patch_report_definition_theme(
+        [sl_report, labs, fabric, wrapper],
+        report=report,
+        workspace=workspace,
+        theme=theme,
+        report_json=stamped or report_json,
+        notes=notes,
+    ):
+        return _theme_success(notes, theme, theme_path, "report_definition")
+
+    if dataset and (stamped or report_json) is not None:
+        if _recreate_report_with_theme(
+            sl_report,
+            labs,
+            fabric,
+            report=report,
+            dataset=dataset,
+            workspace=workspace,
+            report_json=stamped or report_json,
+            theme=theme,
+            notes=notes,
+        ):
+            return _theme_success(notes, theme, theme_path, "create_report_from_reportjson")
+
+    notes.append("Dark-First theme was not applied")
     return {
         "theme_applied": False,
         "theme_name": theme.get("name"),
