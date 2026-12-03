@@ -255,9 +255,31 @@ def test_age_curve_and_roi_visuals_use_related_fact_columns():
     assert "fact_age_curve_point.Age-Adjusted Fair Value" not in blob
     assert "fact_transfers_roi.roi_12m_pct" in blob
     assert "dim_league_tier.league_name" in blob
-    assert "fact_player_fair_value.Replacement Name" in blob
-    assert "fact_player_fair_value.Target Name" in blob
-    assert "LOOKUPVALUE" in json.dumps([m[1] for m in ALL_MEASURES])
+    assert "fact_player_similarity.similar_name" in blob
+    assert "fact_player_similarity.target_name" in blob
+
+
+def test_page6_replacement_table_binds_name_columns_not_lookupvalue_measures():
+    report = build_showcase_report()
+    table = None
+    for section in report["sections"]:
+        for visual in section["visualContainers"]:
+            cfg = json.loads(visual["config"])
+            sv = cfg["singleVisual"]
+            title = json.dumps(sv.get("vcObjects") or {})
+            if sv.get("visualType") == "tableEx" and "Replacement finder" in title:
+                table = sv
+                break
+    assert table is not None
+    refs = [item["queryRef"] for item in table["projections"]["Values"]]
+    assert "fact_player_similarity.similar_name" in refs
+    assert "fact_player_similarity.target_name" in refs
+    assert "fact_player_fair_value.Replacement Name" not in refs
+    assert "fact_player_fair_value.Target Name" not in refs
+    blob = json.dumps(table)
+    assert "LOOKUPVALUE" not in blob
+    assert "Replacement Name" not in blob
+    assert "Target Name" not in blob
 
 
 def test_report_json_stamps_dark_first_on_sections_and_visuals():

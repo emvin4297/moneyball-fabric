@@ -1623,8 +1623,8 @@ def build_showcase_report(
             560,
             [
                 ("col", "dim_player", "name", "Target"),
-                ("meas", M, "Replacement Name", "Replacement"),
-                ("meas", M, "Target Name", "Target name"),
+                ("col", "fact_player_similarity", "similar_name", "Replacement"),
+                ("col", "fact_player_similarity", "target_name", "Target name"),
                 ("col", "fact_player_similarity", "rank", "Rank"),
                 ("col", "fact_player_similarity", "similarity_score", "Similarity"),
                 ("col", "fact_player_similarity", "market_value_gap_eur", "Cheaper by"),
