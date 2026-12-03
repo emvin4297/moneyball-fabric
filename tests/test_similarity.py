@@ -1,7 +1,11 @@
 import numpy as np
 import pandas as pd
 
-from moneyball_fabric.similarity import cosine_similarity_row, find_replacements
+from moneyball_fabric.similarity import (
+    cosine_similarity_row,
+    fill_similarity_player_names,
+    find_replacements,
+)
 
 
 def test_cosine_similarity_identical_and_orthogonal():
@@ -39,3 +43,32 @@ def test_replacement_finder_returns_cheaper_similar_players():
     assert target["rank"].min() == 1
     assert target.iloc[0]["similar_player_id"] == 2
     assert target.iloc[0]["similarity_score"] > 0.5
+
+
+def test_fill_similarity_player_names_from_dim_player():
+    similarity = pd.DataFrame(
+        {
+            "target_player_id": [1, 1],
+            "similar_player_id": [2, 3],
+            "target_name": [None, None],
+            "similar_name": [None, None],
+            "rank": [1, 2],
+        }
+    )
+    players = pd.DataFrame({"player_id": [1, 2, 3], "name": ["Haaland", "Osimhen", "David"]})
+    filled = fill_similarity_player_names(similarity, players)
+    assert list(filled["target_name"]) == ["Haaland", "Haaland"]
+    assert list(filled["similar_name"]) == ["Osimhen", "David"]
+    kept = fill_similarity_player_names(
+        pd.DataFrame(
+            {
+                "target_player_id": [1],
+                "similar_player_id": [2],
+                "target_name": ["Existing"],
+                "similar_name": ["Peer"],
+            }
+        ),
+        players,
+    )
+    assert list(kept["target_name"]) == ["Existing"]
+    assert list(kept["similar_name"]) == ["Peer"]

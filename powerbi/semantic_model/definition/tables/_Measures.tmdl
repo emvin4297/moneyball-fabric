@@ -205,6 +205,20 @@ table _Measures
 		displayFolder: Scouting
 		lineageTag: d0000000-0000-4000-8000-000000000221
 
+	measure 'Replacement Name' = ```
+			LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[similar_player_id] ) )
+			```
+		formatString: @
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000226
+
+	measure 'Target Name' = ```
+			LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[target_player_id] ) )
+			```
+		formatString: @
+		displayFolder: Scouting
+		lineageTag: d0000000-0000-4000-8000-000000000227
+
 	measure 'Direct Lake Fallbacks' = ```
 			MIN ( gold_model_health[direct_lake_fallback_tables] )
 			```

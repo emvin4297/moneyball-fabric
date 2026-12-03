@@ -52,6 +52,119 @@ def make_bool_filter(entity: str, prop: str, value: bool, *, seed: str) -> dict[
     return make_filter(entity, prop, "true" if value else "false", seed=seed)
 
 
+def _lit_color(hex_color: str) -> dict[str, Any]:
+    return {"solid": {"color": {"expr": {"Literal": {"Value": f"'{hex_color}'"}}}}}
+
+
+def _lit_true() -> dict[str, Any]:
+    return {"expr": {"Literal": {"Value": "true"}}}
+
+
+def _lit_zero() -> dict[str, Any]:
+    return {"expr": {"Literal": {"Value": "0D"}}}
+
+
+def _section_dark_config() -> dict[str, Any]:
+    return {
+        "objects": {
+            "background": [
+                {
+                    "properties": {
+                        "color": _lit_color(BRAND["background"]),
+                        "transparency": _lit_zero(),
+                    }
+                }
+            ],
+            "wallpaper": [
+                {
+                    "properties": {
+                        "color": _lit_color(BRAND["surface_0"]),
+                        "transparency": _lit_zero(),
+                    }
+                }
+            ],
+        }
+    }
+
+
+def _dark_vc_objects(title: str | None = None) -> dict[str, Any]:
+    objects: dict[str, Any] = {
+        "background": [
+            {
+                "properties": {
+                    "show": _lit_true(),
+                    "color": _lit_color(BRAND["surface_0"]),
+                    "transparency": _lit_zero(),
+                }
+            }
+        ],
+        "border": [
+            {
+                "properties": {
+                    "show": _lit_true(),
+                    "color": _lit_color(BRAND["surface_2"]),
+                }
+            }
+        ],
+        "visualHeader": [
+            {
+                "properties": {
+                    "foreground": _lit_color(BRAND["text"]),
+                    "background": _lit_color(BRAND["surface_1"]),
+                    "border": _lit_color(BRAND["surface_2"]),
+                }
+            }
+        ],
+    }
+    title_props: dict[str, Any] = {
+        "show": _lit_true(),
+        "fontColor": _lit_color(BRAND["text"]),
+    }
+    if title:
+        title_props["text"] = {"expr": {"Literal": {"Value": f"'{title}'"}}}
+    objects["title"] = [{"properties": title_props}]
+    return objects
+
+
+def _dark_visual_objects(visual_type: str) -> dict[str, Any]:
+    label = _lit_color(BRAND["muted"])
+    text = _lit_color(BRAND["text"])
+    white = _lit_color(BRAND["white"])
+    header_bg = _lit_color(BRAND["surface_1"])
+    cell_bg = _lit_color(BRAND["surface_0"])
+    if visual_type == "card":
+        return {
+            "labels": [{"properties": {"color": label}}],
+            "calloutValue": [{"properties": {"color": white}}],
+        }
+    if visual_type == "slicer":
+        return {
+            "data": [{"properties": {"mode": {"expr": {"Literal": {"Value": "'Dropdown'"}}}}}],
+            "items": [
+                {
+                    "properties": {
+                        "fontColor": text,
+                        "background": header_bg,
+                    }
+                }
+            ],
+            "header": [{"properties": {"fontColor": _lit_color(BRAND["gold"])}}],
+        }
+    if visual_type == "tableEx":
+        return {
+            "columnHeaders": [{"properties": {"fontColor": text, "backColor": header_bg}}],
+            "values": [{"properties": {"fontColor": text, "backColor": cell_bg}}],
+        }
+    if visual_type in {"clusteredBarChart", "lineChart", "scatterChart"}:
+        return {
+            "categoryAxis": [{"properties": {"labelColor": label}}],
+            "valueAxis": [{"properties": {"labelColor": label}}],
+            "legend": [{"properties": {"labelColor": text}}],
+            "labels": [{"properties": {"color": text}}],
+        }
+    return {}
+
+
 def _card(x: int, y: int, w: int, h: int, entity: str, measure_name: str, *, seed: str) -> dict[str, Any]:
     qref = f"{entity}.{measure_name}"
     cfg = {
@@ -72,6 +185,8 @@ def _card(x: int, y: int, w: int, h: int, entity: str, measure_name: str, *, see
                 ],
             },
             "drillFilterOtherVisuals": True,
+            "objects": _dark_visual_objects("card"),
+            "vcObjects": _dark_vc_objects(),
         },
     }
     return {"x": x, "y": y, "z": 1000, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
@@ -122,7 +237,17 @@ def _bar(
         mq = f"{me}.{mn}"
         y_proj.append({"queryRef": mq})
         if kind == "col":
-            selects.append({"Column": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
+            selects.append(
+                {
+                    "Aggregation": {
+                        "Expression": {
+                            "Column": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}
+                        },
+                        "Function": 0,
+                    },
+                    "Name": mq,
+                }
+            )
         else:
             selects.append({"Measure": {"Expression": {"SourceRef": {"Source": ma}}, "Property": mn}, "Name": mq})
     projections: dict[str, Any] = {"Category": [{"queryRef": cat_qref, "active": True}], "Y": y_proj}
@@ -133,7 +258,14 @@ def _bar(
         projections["Series"] = [{"queryRef": sq, "active": True}]
     sort_kind, sort_e, sort_m = values[0]
     sort_expr = (
-        {"Column": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}}
+        {
+            "Aggregation": {
+                "Expression": {
+                    "Column": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}
+                },
+                "Function": 0,
+            }
+        }
         if sort_kind == "col"
         else {"Measure": {"Expression": {"SourceRef": {"Source": aliases[sort_e]}}, "Property": sort_m}}
     )
@@ -150,16 +282,8 @@ def _bar(
                 "OrderBy": [{"Direction": 2, "Expression": sort_expr}],
             },
             "drillFilterOtherVisuals": True,
-            "vcObjects": {
-                "title": [
-                    {
-                        "properties": {
-                            "show": {"expr": {"Literal": {"Value": "true"}}},
-                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
-                        }
-                    }
-                ]
-            },
+            "objects": _dark_visual_objects("clusteredBarChart"),
+            "vcObjects": _dark_vc_objects(title),
         },
     }
     if cat_label:
@@ -204,6 +328,7 @@ def _line(
     )
     cfg = json.loads(visual["config"])
     cfg["singleVisual"]["visualType"] = "lineChart"
+    cfg["singleVisual"]["objects"] = _dark_visual_objects("lineChart")
     visual["config"] = json.dumps(cfg)
     return visual
 
@@ -259,16 +384,8 @@ def _scatter(
             "projections": projections,
             "prototypeQuery": {"Version": 2, "From": from_list, "Select": selects},
             "drillFilterOtherVisuals": True,
-            "vcObjects": {
-                "title": [
-                    {
-                        "properties": {
-                            "show": {"expr": {"Literal": {"Value": "true"}}},
-                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
-                        }
-                    }
-                ]
-            },
+            "objects": _dark_visual_objects("scatterChart"),
+            "vcObjects": _dark_vc_objects(title),
         },
     }
     return {"x": x, "y": y, "z": 2500, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
@@ -338,16 +455,8 @@ def _table(
             "projections": {"Values": proj},
             "prototypeQuery": pq,
             "drillFilterOtherVisuals": True,
-            "vcObjects": {
-                "title": [
-                    {
-                        "properties": {
-                            "show": {"expr": {"Literal": {"Value": "true"}}},
-                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
-                        }
-                    }
-                ]
-            },
+            "objects": _dark_visual_objects("tableEx"),
+            "vcObjects": _dark_vc_objects(title),
             "columnProperties": {f"{ent}.{name}": {"displayName": label} for _k, ent, name, label in items},
         },
     }
@@ -376,17 +485,8 @@ def _slicer(x: int, y: int, w: int, h: int, entity: str, col: str, title: str, *
                 "Select": [{"Column": {"Expression": {"SourceRef": {"Source": "s"}}, "Property": col}, "Name": qref}],
             },
             "drillFilterOtherVisuals": True,
-            "objects": {"data": [{"properties": {"mode": {"expr": {"Literal": {"Value": "'Dropdown'"}}}}}]},
-            "vcObjects": {
-                "title": [
-                    {
-                        "properties": {
-                            "show": {"expr": {"Literal": {"Value": "true"}}},
-                            "text": {"expr": {"Literal": {"Value": f"'{title}'"}}},
-                        }
-                    }
-                ]
-            },
+            "objects": _dark_visual_objects("slicer"),
+            "vcObjects": _dark_vc_objects(title),
         },
     }
     return {"x": x, "y": y, "z": 500, "width": w, "height": h, "config": json.dumps(cfg), "filters": "[]"}
@@ -399,7 +499,7 @@ def _section(ordinal: int, display_name: str, visuals: list[dict[str, Any]], pag
         "filters": json.dumps(page_filters or []),
         "ordinal": ordinal,
         "visualContainers": visuals,
-        "config": "{}",
+        "config": json.dumps(_section_dark_config()),
         "displayOption": 1,
         "width": PAGE_WIDTH,
         "height": PAGE_HEIGHT,
@@ -1523,8 +1623,8 @@ def build_showcase_report(
             560,
             [
                 ("col", "dim_player", "name", "Target"),
-                ("col", "fact_player_similarity", "similar_name", "Replacement"),
-                ("col", "fact_player_similarity", "target_name", "Target name"),
+                ("meas", M, "Replacement Name", "Replacement"),
+                ("meas", M, "Target Name", "Target name"),
                 ("col", "fact_player_similarity", "rank", "Rank"),
                 ("col", "fact_player_similarity", "similarity_score", "Similarity"),
                 ("col", "fact_player_similarity", "market_value_gap_eur", "Cheaper by"),

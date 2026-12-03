@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from sklearn.neighbors import NearestNeighbors
@@ -129,3 +131,86 @@ def find_replacements(
             if rank >= k:
                 break
     return pd.DataFrame.from_records(records)
+
+
+def fill_similarity_player_names(similarity: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
+    """Fill target_name / similar_name from dim_player without inventing labels."""
+    out = similarity.copy()
+    if "target_name" not in out.columns:
+        out["target_name"] = pd.NA
+    if "similar_name" not in out.columns:
+        out["similar_name"] = pd.NA
+    if players is None or players.empty or "player_id" not in players.columns:
+        return out
+    name_col = next((c for c in ("name", "player_name") if c in players.columns), None)
+    if name_col is None:
+        return out
+    lookup: dict[int, str] = {}
+    ids = pd.to_numeric(players["player_id"], errors="coerce")
+    for pid, name in zip(ids, players[name_col], strict=False):
+        if pd.isna(pid) or pd.isna(name):
+            continue
+        label = str(name).strip()
+        if not label or label.lower() in {"none", "nan"}:
+            continue
+        lookup[int(pid)] = label
+
+    def _fill(id_col: str, name_out: str) -> None:
+        current = out[name_out]
+        blank = current.isna() | (current.astype(str).str.strip() == "") | (
+            current.astype(str).str.lower().isin({"none", "nan"})
+        )
+        if id_col not in out.columns:
+            return
+        mapped = pd.to_numeric(out[id_col], errors="coerce").map(
+            lambda value: lookup.get(int(value)) if pd.notna(value) else pd.NA
+        )
+        out[name_out] = current.where(~blank, mapped)
+
+    _fill("target_player_id", "target_name")
+    _fill("similar_player_id", "similar_name")
+    return out
+
+
+def ensure_similarity_names_from_players(spark: Any) -> dict[str, Any]:
+    """09 helper: populate empty similarity name columns from dim_player."""
+    from moneyball_fabric.lakehouse import (
+        align_frame_to_existing_table,
+        read_spark_table_as_pandas,
+        table_exists,
+        write_delta_table,
+    )
+
+    if spark is None or not table_exists(spark, "fact_player_similarity") or not table_exists(
+        spark, "dim_player"
+    ):
+        return {"status": "skipped", "reason": "similarity or dim_player unavailable"}
+    try:
+        similarity = read_spark_table_as_pandas(spark, "fact_player_similarity")
+        players = read_spark_table_as_pandas(spark, "dim_player")
+        filled = fill_similarity_player_names(similarity, players)
+        before_t = (
+            similarity["target_name"].notna().sum() if "target_name" in similarity.columns else 0
+        )
+        before_s = (
+            similarity["similar_name"].notna().sum() if "similar_name" in similarity.columns else 0
+        )
+        after_t = filled["target_name"].notna().sum()
+        after_s = filled["similar_name"].notna().sum()
+        if int(after_t) <= int(before_t) and int(after_s) <= int(before_s):
+            return {
+                "status": "present",
+                "target_name_non_null": int(after_t),
+                "similar_name_non_null": int(after_s),
+                "rows": int(len(filled)),
+            }
+        filled = align_frame_to_existing_table(filled, "fact_player_similarity", spark=spark)
+        write_delta_table(filled, "fact_player_similarity", spark=spark)
+        return {
+            "status": "updated",
+            "target_name_non_null": int(after_t),
+            "similar_name_non_null": int(after_s),
+            "rows": int(len(filled)),
+        }
+    except Exception as exc:
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}

@@ -184,6 +184,10 @@ def test_extended_and_ml_notebooks_cover_sprint_scope():
     assert "REFRAME BEFORE REFRESH" in code09
     assert "ensure_tom_columns_from_delta" in code09
     assert "TOM COLUMNS FROM DELTA" in code09
+    assert "ensure_age_adjusted_fair_value_column" in code09
+    assert "AGE ADJUSTED COLUMN" in code09
+    assert "ensure_similarity_names_from_players" in code09
+    assert "SIMILARITY NAMES" in code09
     assert "load_dark_first_theme" in code09
     assert "apply_dark_first_theme" in code09
     assert "attach_theme_to_reportjson" in code09

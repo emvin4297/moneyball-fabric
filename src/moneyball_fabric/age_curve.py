@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
@@ -146,3 +148,86 @@ def attach_age_curve_residual(
     out["age_curve_residual_log"] = log_mv - predicted
     out["age_adjusted_fair_value_eur"] = np.exp(predicted)
     return out
+
+
+def backfill_age_adjusted_fair_value(
+    frame: pd.DataFrame,
+    curves: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Fill age_adjusted_fair_value_eur from the age curve, else fair_value_tree_eur.
+
+    Never invents 0. Existing non-null values are kept.
+    """
+    out = frame.copy()
+    current = (
+        pd.to_numeric(out["age_adjusted_fair_value_eur"], errors="coerce")
+        if "age_adjusted_fair_value_eur" in out.columns
+        else pd.Series(pd.NA, index=out.index, dtype="Float64")
+    )
+    if current.notna().any() and current.notna().all():
+        out["age_adjusted_fair_value_eur"] = current
+        return out
+    filled = current.copy()
+    can_curve = (
+        curves is not None
+        and not curves.empty
+        and "position" in out.columns
+        and ("age" in out.columns or "age_at_valuation" in out.columns)
+    )
+    if can_curve:
+        mv_col = "fair_value_tree_eur" if "fair_value_tree_eur" in out.columns else "market_value_in_eur"
+        if mv_col in out.columns:
+            scored = attach_age_curve_residual(out, curves, mv_col=mv_col)
+            curve_vals = pd.to_numeric(scored["age_adjusted_fair_value_eur"], errors="coerce")
+            filled = filled.where(filled.notna(), curve_vals)
+    if "fair_value_tree_eur" in out.columns:
+        fallback = pd.to_numeric(out["fair_value_tree_eur"], errors="coerce")
+        filled = filled.where(filled.notna(), fallback)
+    out["age_adjusted_fair_value_eur"] = filled
+    return out
+
+
+def ensure_age_adjusted_fair_value_column(spark: Any) -> dict[str, Any]:
+    """09 helper: add/backfill Gold age_adjusted_fair_value_eur then leave TOM sync to the caller."""
+    from moneyball_fabric.lakehouse import (
+        add_delta_columns,
+        align_frame_to_existing_table,
+        read_spark_table_as_pandas,
+        table_exists,
+        write_delta_table,
+    )
+
+    if spark is None or not table_exists(spark, "fact_player_fair_value"):
+        return {"status": "skipped", "reason": "fact_player_fair_value unavailable"}
+    try:
+        added = add_delta_columns(spark, "fact_player_fair_value", {"age_adjusted_fair_value_eur": "double"})
+        frame = read_spark_table_as_pandas(spark, "fact_player_fair_value")
+        curves = (
+            read_spark_table_as_pandas(spark, "dim_age_curve")
+            if table_exists(spark, "dim_age_curve")
+            else pd.DataFrame()
+        )
+        filled = backfill_age_adjusted_fair_value(frame, curves)
+        before = (
+            pd.to_numeric(frame["age_adjusted_fair_value_eur"], errors="coerce")
+            if "age_adjusted_fair_value_eur" in frame.columns
+            else pd.Series(dtype="float64")
+        )
+        after = pd.to_numeric(filled["age_adjusted_fair_value_eur"], errors="coerce")
+        wrote = bool(added) or int(after.notna().sum()) > int(before.notna().sum())
+        if wrote:
+            filled = align_frame_to_existing_table(
+                filled,
+                "fact_player_fair_value",
+                spark=spark,
+                extra_required={"age_adjusted_fair_value_eur": "double"},
+            )
+            write_delta_table(filled, "fact_player_fair_value", spark=spark)
+        return {
+            "status": "updated" if wrote else "present",
+            "columns_added": added,
+            "non_null": int(after.notna().sum()),
+            "rows": int(len(filled)),
+        }
+    except Exception as exc:
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}

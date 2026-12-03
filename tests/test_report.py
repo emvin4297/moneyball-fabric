@@ -255,8 +255,56 @@ def test_age_curve_and_roi_visuals_use_related_fact_columns():
     assert "fact_age_curve_point.Age-Adjusted Fair Value" not in blob
     assert "fact_transfers_roi.roi_12m_pct" in blob
     assert "dim_league_tier.league_name" in blob
-    assert "fact_player_similarity.similar_name" in blob
-    assert "fact_player_similarity.target_name" in blob
+    assert "fact_player_fair_value.Replacement Name" in blob
+    assert "fact_player_fair_value.Target Name" in blob
+    assert "LOOKUPVALUE" in json.dumps([m[1] for m in ALL_MEASURES])
+
+
+def test_report_json_stamps_dark_first_on_sections_and_visuals():
+    report = build_showcase_report()
+    for section in report["sections"]:
+        assert section["config"] != "{}"
+        cfg = json.loads(section["config"])
+        assert cfg
+        blob = json.dumps(cfg)
+        assert "#112A46" in blob
+        assert "#0C1D31" in blob
+        assert "0D" in blob
+    for section in report["sections"]:
+        for visual in section["visualContainers"]:
+            cfg = json.loads(visual["config"])
+            sv = cfg["singleVisual"]
+            assert sv.get("objects")
+            assert sv.get("vcObjects")
+            blob = json.dumps(sv)
+            assert "#0C1D31" in blob
+            assert "#F4F4F6" in blob or "#FFFFFF" in blob or "#9FB1C6" in blob
+
+
+def test_bar_line_column_y_uses_sum_aggregation():
+    report = build_showcase_report()
+    found_age = found_roi = False
+    for section in report["sections"]:
+        for visual in section["visualContainers"]:
+            cfg = json.loads(visual["config"])
+            sv = cfg["singleVisual"]
+            title = json.dumps(sv.get("vcObjects") or {})
+            selects = (sv.get("prototypeQuery") or {}).get("Select") or []
+            if sv.get("visualType") == "lineChart" and "Position age curves" in title:
+                y_sel = next(item for item in selects if "predicted_mv_eur" in json.dumps(item))
+                assert y_sel["Aggregation"]["Function"] == 0
+                age_sel = next(
+                    item
+                    for item in selects
+                    if item.get("Column", {}).get("Property") == "age"
+                )
+                assert "Aggregation" not in age_sel
+                found_age = True
+            if sv.get("visualType") == "clusteredBarChart" and "Transfer ROI by league" in title:
+                y_sel = next(item for item in selects if "roi_12m_pct" in json.dumps(item))
+                assert y_sel["Aggregation"]["Function"] == 0
+                found_roi = True
+    assert found_age and found_roi
 
 
 def test_apply_dark_first_theme_false_when_no_theme_apis():
@@ -285,10 +333,12 @@ def test_dax_measure_contract():
         "Age-Adjusted Fair Value",
         "Dynamic Top-N Rank",
         "Peer Similarity Score",
+        "Replacement Name",
+        "Target Name",
     ):
         assert required in names
     assert len(CORE_MEASURES) == 13
-    assert len(SPRINT_MEASURES) == 12
+    assert len(SPRINT_MEASURES) == 14
     text = (REPO / "powerbi" / "semantic_model" / "definition" / "tables" / "_Measures.tmdl").read_text()
     for name in names:
         assert f"measure '{name}'" in text

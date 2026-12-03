@@ -1533,9 +1533,11 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import pandas as pd
 
+from moneyball_fabric.age_curve import ensure_age_adjusted_fair_value_column
 from moneyball_fabric.dax import ALL_GOLD_TABLES, ALL_MEASURES, CALCULATION_GROUP, STAR_RELATIONSHIPS
 from moneyball_fabric.lakehouse import write_delta_table
 from moneyball_fabric.metrics import json_safe, sprint_metrics_frame, utc_now
+from moneyball_fabric.similarity import ensure_similarity_names_from_players
 from moneyball_fabric.report import (
     apply_dark_first_theme,
     attach_theme_to_reportjson,
@@ -1609,6 +1611,13 @@ if is_fabric() or spark is not None:
         from sempy_labs import report as sl_report
         import sempy.fabric as fabric
 
+        age_adj = ensure_age_adjusted_fair_value_column(spark)
+        tom_summary["age_adjusted_column"] = age_adj
+        print("AGE ADJUSTED COLUMN", age_adj)
+        sim_names = ensure_similarity_names_from_players(spark)
+        tom_summary["similarity_names"] = sim_names
+        print("SIMILARITY NAMES", sim_names)
+
         try:
             generate_direct_lake_semantic_model(
                 dataset=DATASET,
@@ -1647,6 +1656,9 @@ if is_fabric() or spark is not None:
             reconcile = reconcile_delta_to_tom(spark, tom)
             tom_summary["delta_reconcile"] = reconcile
             print("DELTA RECONCILE", reconcile)
+            column_sync_pre = ensure_tom_columns_from_delta(tom, spark)
+            tom_summary["column_sync_before_refresh"] = column_sync_pre
+            print("TOM COLUMNS FROM DELTA BEFORE REFRESH", column_sync_pre)
 
         reframe = {"rebound_partitions": []}
         with connect_semantic_model(dataset=DATASET, readonly=False, workspace=WORKSPACE) as tom:
@@ -1682,6 +1694,15 @@ if is_fabric() or spark is not None:
             column_sync = ensure_tom_columns_from_delta(tom, spark)
             tom_summary["column_sync"] = column_sync
             print("TOM COLUMNS FROM DELTA", column_sync)
+            if column_sync.get("columns_added"):
+                try:
+                    tom_summary["refresh_columns"] = wait_for_model_refresh(
+                        labs, fabric, dataset=DATASET, workspace=WORKSPACE, trigger=True
+                    )
+                    print("REFRESH COLUMNS", tom_summary["refresh_columns"])
+                except Exception as exc:
+                    tom_summary["refresh_columns"] = f"error: {type(exc).__name__}: {exc}"
+                    print("REFRESH COLUMNS ERROR", tom_summary["refresh_columns"])
             rel_stats = apply_relationships(tom, STAR_RELATIONSHIPS)
             tom_summary.update(rel_stats)
             print(

@@ -122,6 +122,18 @@ SPRINT_MEASURES: list[tuple[str, str, str, str]] = [
         "Scouting",
     ),
     (
+        "Replacement Name",
+        "LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[similar_player_id] ) )",
+        "@",
+        "Scouting",
+    ),
+    (
+        "Target Name",
+        "LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[target_player_id] ) )",
+        "@",
+        "Scouting",
+    ),
+    (
         "Direct Lake Fallbacks",
         "MIN ( gold_model_health[direct_lake_fallback_tables] )",
         "#,0",

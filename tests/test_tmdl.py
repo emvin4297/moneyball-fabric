@@ -37,7 +37,9 @@ def test_measures_tmdl_has_semi_additive_latest_snapshot_and_players_evaluated()
     assert "formatString: #,0" in text
 
     measure_count = text.count("\tmeasure ")
-    assert measure_count == 25
+    assert measure_count == 27
+    assert "LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[similar_player_id] ) )" in text
+    assert "LOOKUPVALUE ( dim_player[name], dim_player[player_id], MAX ( fact_player_similarity[target_player_id] ) )" in text
     for extra in (
         "YoY Valuation Growth",
         "Transfer ROI %",
